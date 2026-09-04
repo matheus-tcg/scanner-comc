@@ -208,3 +208,25 @@ def test_console_matches_tolerates_vs_ampersand_and_split_words():
     # continua REJEITANDO outro idioma / outra edicao
     assert not pc.console_matches("/game/pokemon-japanese-base-set/charizard-4", "Base Set")
     assert not pc.console_matches("/game/pokemon-base-set-2/charizard-4", "Base Set")
+
+
+def test_console_matches_series_prefix_and_series_base_sets():
+    # "SM - Unbroken Bonds" usa hifen (nao ':'), e o _CODE_PREFIX so tirava "SM:".
+    # E os "Base Set" de serie tem como console do PC o NOME DA SERIE.
+    assert pc.clean_set_name("SM - Unbroken Bonds") == "Unbroken Bonds"
+    assert pc.console_matches("/game/pokemon-unbroken-bonds/reshiram-charizard-gx-20",
+                              "SM - Unbroken Bonds")
+    assert pc.console_matches("/game/pokemon-evolutions/charizard-11", "XY - Evolutions")
+    assert pc.console_matches("/game/pokemon-sun-&-moon/lapras-gx-35", "SM Base Set")
+    assert pc.console_matches("/game/pokemon-xy/xerneas-ex-97", "XY Base Set")
+    assert pc.console_matches("/game/pokemon-sword-&-shield/zacian-v-138",
+                              "SWSH01: Sword & Shield Base Set")
+    assert pc.console_matches("/game/pokemon-scarlet-&-violet/koraidon-ex-125",
+                              "SV01: Scarlet & Violet Base Set")
+    assert pc.console_matches("/game/pokemon-heartgold-&-soulsilver/ninetales-7",
+                              "HeartGold SoulSilver")
+    # nao afrouxa: o Base Set de 1999 nao e o Base Set do Sol & Lua
+    assert not pc.console_matches("/game/pokemon-sun-&-moon/lapras-gx-35", "SM - Unbroken Bonds")
+    assert not pc.console_matches("/game/pokemon-base-set/charizard-4", "SM Base Set")
+    assert pc.pc_console_label("SM Base Set") == "Sun & Moon"
+    assert pc.pc_console_label("Base Set") == "Base Set"

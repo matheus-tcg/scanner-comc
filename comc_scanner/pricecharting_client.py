@@ -512,9 +512,30 @@ def _name_tokens(card_name) -> list[str]:
     return [t for t in (_norm_token(x) for x in re.findall(r"[a-z0-9']+", name.lower())) if t]
 
 
+# Sets cujo nome do catálogo não bate com o console do PriceCharting nem por tokens:
+# o "Base Set" de cada série é arquivado no PC com o nome DA SÉRIE.
+PC_CONSOLE_ALIASES = {
+    "SM Base Set": "Sun & Moon",
+    "XY Base Set": "XY",
+    "SWSH01: Sword & Shield Base Set": "Sword & Shield",
+    "SV01: Scarlet & Violet Base Set": "Scarlet & Violet",
+}
+# Prefixo de série escrito com hífen ("SM - Unbroken Bonds", "XY - Evolutions") —
+# sem ':', então o _CODE_PREFIX não pegava.
+_SERIES_PREFIX = re.compile(r"^(?:SM|XY|SWSH|SV|BW|DP|HGSS)\s+-\s+", re.I)
+
+
+def pc_console_label(set_label) -> str:
+    """Nome de set do catálogo → nome do CONSOLE do PriceCharting: aliases dos
+    'Base Set' de série e prefixos/códigos fora."""
+    raw = str(set_label or "").strip()
+    return clean_set_name(PC_CONSOLE_ALIASES.get(raw, raw)).strip()
+
+
 def clean_set_name(set_label) -> str:
-    """'SV: Scarlet & Violet 151' → 'Scarlet & Violet 151'; 'EX Emerald (em)' → 'EX Emerald'."""
-    s = _CODE_PREFIX.sub("", str(set_label or "").strip())
+    """'SV: Scarlet & Violet 151' → 'Scarlet & Violet 151'; 'EX Emerald (em)' → 'EX Emerald';
+    'SM - Unbroken Bonds' → 'Unbroken Bonds'."""
+    s = _SERIES_PREFIX.sub("", _CODE_PREFIX.sub("", str(set_label or "").strip()))
     return s.rsplit(" (", 1)[0].strip() if " (" in s else s
 
 
@@ -548,7 +569,8 @@ def console_matches(path: str, set_label) -> bool:
     noise = {"pokemon", "ex", "vs", "and", "the"}
     console_list = [t for t in (re.sub(r"[^a-z0-9]", "", x)
                                 for x in parts[1].lower().split("-")) if t and t not in noise]
-    set_list = [t for t in re.findall(r"[a-z0-9]+", clean_set_name(set_label).lower())
+    # aliases dos "Base Set" de série (SM Base Set → Sun & Moon) resolvidos aqui
+    set_list = [t for t in re.findall(r"[a-z0-9]+", pc_console_label(set_label).lower())
                 if t not in noise]
     if not set_list:
         return False
@@ -573,7 +595,7 @@ def choose_path(paths: list[str], card_name, number, set_label) -> str | None:
 def _product_path(card_name, number, set_label, cache_dir: str | None = None) -> str | None:
     """Busca (nome+número+set) → ``choose_path`` (match exato) → path ``/game/...`` ou
     None. Rede/bloqueio → ``PcError``."""
-    set_name = clean_set_name(set_label)
+    set_name = pc_console_label(set_label)
     base_name = clean_card_name(card_name)
     num = norm_number(number)
     query = " ".join(p for p in ("pokemon", set_name, base_name, num) if p)
@@ -590,15 +612,10 @@ def _product_page(card_name, number, set_label, cache_dir: str | None = None) ->
     da página da carta), ou None quando nenhum resultado casa. Rede/bloqueio, ou página
     que carregou sem NENHUMA tabela de preço/vendas (layout mudou, bloqueio disfarçado)
     → ``PcError``: é erro de fonte, não "carta sem vendas"."""
-    set_name = clean_set_name(set_label)
-    base_name = clean_card_name(card_name)
-    num = norm_number(number)
-    query = " ".join(p for p in ("pokemon", set_name, base_name, num) if p)
-    body = fetch_page(f"{BASE_URL}/search-products?q={urllib.parse.quote(query)}&type=prices",
-                      cache_dir=cache_dir)
-    path = choose_path(search_card_paths(body), card_name, number, set_label)
+    # Uma resolução só (``_product_path``): antes esta função repetia a busca inteira,
+    # e toda melhoria de match ficava valendo só para o link, nunca para slab/LP.
+    path = _product_path(card_name, number, set_label, cache_dir=cache_dir)
     if not path:
-        log.info("PC: sem página que case '%s' #%s (%s).", base_name, num, set_name)
         return None
     url = BASE_URL + path
     page = fetch_page(url, cache_dir=cache_dir)

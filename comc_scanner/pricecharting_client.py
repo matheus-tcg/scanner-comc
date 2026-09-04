@@ -540,15 +540,25 @@ def slug_matches(path: str, card_name, number) -> bool:
 
 def console_matches(path: str, set_label) -> bool:
     """Console do path (/game/{console}/{carta}) == tokens do set (sem 'pokemon',
-    sem o prefixo 'EX'); bidirecional — 'pokemon-japanese-base-set' NÃO casa 'Base Set'."""
+    sem 'ex'/'vs'/'and'/'the'); bidirecional — 'pokemon-japanese-base-set' NÃO casa
+    'Base Set'."""
     parts = path.strip("/").split("/")
     if len(parts) < 3:
         return False
-    console_tokens = {t for t in (re.sub(r"[^a-z0-9]", "", x)
-                                  for x in parts[1].lower().split("-")) if t} - {"pokemon"}
-    set_tokens = {t for t in re.findall(r"[a-z0-9]+", clean_set_name(set_label).lower())
-                  if t != "ex"}
-    return bool(set_tokens) and console_tokens == set_tokens
+    noise = {"pokemon", "ex", "vs", "and", "the"}
+    console_list = [t for t in (re.sub(r"[^a-z0-9]", "", x)
+                                for x in parts[1].lower().split("-")) if t and t not in noise]
+    set_list = [t for t in re.findall(r"[a-z0-9]+", clean_set_name(set_label).lower())
+                if t not in noise]
+    if not set_list:
+        return False
+    if set(console_list) == set(set_list):
+        return True
+    # Tolerância real (2026-09-03): o PC escreve "fire-red-&-leaf-green" e
+    # "team-magma-&-team-aqua" para "EX FireRed & LeafGreen" / "EX Team Magma vs
+    # Team Aqua" — comparar o texto COLADO (sem separadores) resolve os dois sem
+    # afrouxar idioma/edição ("japanese-base-set" e "base-set-2" seguem fora).
+    return "".join(console_list) == "".join(set_list)
 
 
 def choose_path(paths: list[str], card_name, number, set_label) -> str | None:

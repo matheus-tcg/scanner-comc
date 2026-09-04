@@ -193,3 +193,18 @@ def test_noise_sales_lots_packs_never_comparable():
         {"date": "2026-08-04", "price": 310.0, "title": "Charizard 4/102 LP pack fresh"},
     ]
     assert [s["price"] for s in pc.lp_sales(lp)] == [300.0, 310.0]
+
+
+def test_console_matches_tolerates_vs_ampersand_and_split_words():
+    # Casos REAIS 2026-09-03: o PC escreve "team-magma-&-team-aqua" e
+    # "fire-red-&-leaf-green"; o set do catalogo e "EX Team Magma vs Team Aqua" /
+    # "EX FireRed & LeafGreen". Sem tolerancia esses sets ficavam sem pagina.
+    assert pc.console_matches("/game/pokemon-team-magma-&-team-aqua/blaziken-ex-89",
+                              "EX Team Magma vs Team Aqua")
+    assert pc.console_matches("/game/pokemon-fire-red-&-leaf-green/charizard-ex-105",
+                              "EX FireRed & LeafGreen")
+    assert pc.console_matches("/game/pokemon-firered-&-leafgreen/charizard-ex-105",
+                              "EX FireRed & LeafGreen")
+    # continua REJEITANDO outro idioma / outra edicao
+    assert not pc.console_matches("/game/pokemon-japanese-base-set/charizard-4", "Base Set")
+    assert not pc.console_matches("/game/pokemon-base-set-2/charizard-4", "Base Set")

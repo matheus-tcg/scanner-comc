@@ -40,10 +40,17 @@ de slab e link `[referência]`) e mediana mais limpa.
   sem o prefixo de dono (`kyogre-3` para `Team Aqua's Kyogre`) — sempre no MESMO
   console e MESMO número.
 
+**Adaptação ao catálogo desta COMC** (o do eBay não tem esses sets): "Collection" é
+NOME DE SET em quatro sets daqui — Legendary Collection (2002), Generations e Legendary
+Treasures: Radiant Collection, Celebrations: Classic Collection. A regra de ruído
+importada cortava "collection" cru e deixava esses quatro sets sem referência nenhuma;
+agora "collection" só é ruído quando não vem depois de "legendary", "radiant" ou
+"classic". Lote de verdade ("collection lot of 50", "collection bundle") continua fora.
+
 Junto: `_product_page` repetia a busca inteira em vez de chamar `_product_path`, então
 toda melhoria de match valia só para o link e nunca para slab/LP. Agora é uma resolução só.
 
-280 testes (offline, fixtures reais).
+281 testes (offline, fixtures reais).
 
 ## 0.4.3 — 2026-09-02 — link [referência] das cartas soltas = página do PriceCharting
 

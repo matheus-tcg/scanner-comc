@@ -349,3 +349,27 @@ def test_product_path_falls_back_to_name_without_owner_prefix(monkeypatch):
              '<a href="/game/pokemon-gym-heroes/pikachu-81">b</a>')
     monkeypatch.setattr(pc, "fetch_page", lambda url, cache_dir=None: html2)
     assert pc.product_page_url("Lt. Surge's Pikachu", "81", "Gym Heroes").endswith("/lt-surge's-pikachu-81")
+
+
+def test_noise_filter_does_not_eat_sets_named_collection():
+    # Adaptacao COMC do backport: "Collection" e NOME DE SET em 4 sets do catalogo
+    # (Legendary Collection, Generations/Legendary Treasures: Radiant Collection,
+    # Celebrations: Classic Collection). Com "collection" cru na regex de ruido,
+    # TODA venda desses sets era descartada e eles ficavam sem referencia nenhuma.
+    ok = [
+        {"date": "2026-08-01", "price": 900.0, "title": "Charizard 3/110 Legendary Collection Holo PSA 9"},
+        {"date": "2026-08-02", "price": 910.0, "title": "Flareon EX RC28 Generations Radiant Collection PSA 9"},
+        {"date": "2026-08-03", "price": 920.0, "title": "Mew EX RC24 Legendary Treasures Radiant Collection PSA 9"},
+    ]
+    bad = [
+        {"date": "2026-08-04", "price": 50.0, "title": "Pokemon card collection lot of 50 PSA 9"},
+        {"date": "2026-08-05", "price": 60.0, "title": "Charizard PSA 9 collection bundle"},
+        {"date": "2026-08-06", "price": 70.0, "title": "Charizard PSA 9 huge collection"},
+    ]
+    assert [s["price"] for s in pc.comparable_sales(ok + bad, "PSA", 9.0)] == [900.0, 910.0, 920.0]
+    # o token de variante "classic" (Celebrations: Classic Collection) segue mandando:
+    # a venda so casa uma listagem que TAMBEM seja Classic Collection
+    classic = [{"date": "2026-08-07", "price": 930.0,
+                "title": "Charizard 4/102 Celebrations Classic Collection PSA 9"}]
+    assert pc.comparable_sales(classic, "PSA", 9.0) == []
+    assert [s["price"] for s in pc.comparable_sales(classic, "PSA", 9.0, variants={"classic"})] == [930.0]

@@ -299,9 +299,14 @@ _LANG_NOISE = re.compile(r"\b(japanese|korean|chinese|german|french|italian|span
 # coleção, "escolha", "set of", x10) nunca é comparável — casos reais: "Expansion
 # Pack #103 Charizard BGS 9.5" e o trio "Charizard Venusaur Blastoise LP" entravam
 # nas medianas e as derrubavam. "pack fresh" é CONDIÇÃO, não produto.
+# Adaptação COMC: "Collection" é NOME DE SET em 4 sets do catálogo (Legendary
+# Collection; Generations / Legendary Treasures: Radiant Collection; Celebrations:
+# Classic Collection). Com "collection" cru, TODA venda desses sets era descartada e
+# eles ficavam sem referência nenhuma — daí os lookbehinds.
 _NOISE_SALE_RE = re.compile(
-    r"\b(lots?|bundle|playset|booster|sealed|collection|choose|pick|set\s+of"
+    r"\b(lots?|bundle|playset|booster|sealed|choose|pick|set\s+of"
     r"|x\s*\d{2,}|\d{2,}\s*x)\b"
+    r"|(?<!legendary )(?<!radiant )(?<!classic )\bcollections?\b"
     r"|\bpacks?\b(?![\s-]*fresh)", re.I)
 # Qualquer menção "<certificadora> <nota>" no título — usada para exigir que o
 # anúncio cite UMA só nota (título "PSA 9 … comps PSA 10" não entra em nenhuma cesta).

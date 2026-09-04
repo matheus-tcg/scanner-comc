@@ -333,8 +333,25 @@ _BLACK_LABEL_SALE_RE = re.compile(
     r"|\bblack\s+BGS\s*-?\s*10\b", re.I)
 
 
+# "BGS 10 Black <mais texto>" é AMBÍGUO: o texto seguinte tanto pode ser o NOME da
+# carta ("BGS 10 Black Kyurem EX") quanto o resto do título de uma Black Label de
+# verdade escrita sem a palavra "Label" ("BGS 10 Black Base Set 4/102"). Aqui não
+# existe o nome da carta para desempatar, e o erro tem direção perigosa: deixar passar
+# joga preço de etiqueta preta (5-10x) na cesta do BGS 10 comum e INFLA a referência.
+# Ambíguo não entra em cesta NENHUMA — mesma política do título que cita duas notas
+# (achado do code review 2026-09-04; ainda não portado de volta para o eBay).
+_AMBIGUOUS_BLACK_SALE_RE = re.compile(r"\bBGS\s*-?\s*10\s+black\s+[A-Za-z0-9]", re.I)
+
+
 def _is_black_label_sale(title: str) -> bool:
     return _BLACK_LABEL_SALE_RE.search(title or "") is not None
+
+
+def _is_ambiguous_black_sale(title: str) -> bool:
+    """True quando não dá para dizer se "black" é etiqueta preta ou nome da carta."""
+    t = title or ""
+    return (_AMBIGUOUS_BLACK_SALE_RE.search(t) is not None
+            and _BLACK_LABEL_SALE_RE.search(t) is None)
 
 
 def _grade_mentions(title: str) -> set[tuple[str, float]]:
@@ -366,8 +383,11 @@ def comparable_sales(sales: list[dict], grader: str, value: float, qualifier: st
                 continue
             if qualifier == "GEM" and pristine:
                 continue
-        if grader == "BGS" and value == 10.0 and (qualifier == "BLACK") != _is_black_label_sale(t):
-            continue
+        if grader == "BGS" and value == 10.0:
+            if _is_ambiguous_black_sale(t):
+                continue  # não dá para dizer se é etiqueta preta: não serve a cesta nenhuma
+            if (qualifier == "BLACK") != _is_black_label_sale(t):
+                continue
         if variant_tokens(t) != variants:
             continue
         out.append(s)

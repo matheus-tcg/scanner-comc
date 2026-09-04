@@ -134,7 +134,11 @@ def test_black_label_sale_requires_label_context_in_both_word_orders():
         {"date": "2026-08-03", "price": 510.0, "title": "Black Kyurem EX 154 BGS 10"},
         {"date": "2026-08-04", "price": 5000.0, "title": "Black Kyurem EX BGS 10 Black Label"},
     ]
-    assert [s["price"] for s in pc.comparable_sales(sales, "BGS", 10.0, "")] == [500.0, 520.0, 510.0]
+    # DIVERGENCIA DELIBERADA do teste do eBay, que aqui esperava [500, 520, 510]:
+    # os dois titulos "BGS 10 Black Kyurem EX ..." sao AMBIGUOS (o "black" tanto pode
+    # ser nome quanto etiqueta) e nao entram em cesta nenhuma -- ver
+    # test_bgs10_black_followed_by_more_text_is_ambiguous_and_enters_no_basket.
+    assert [s["price"] for s in pc.comparable_sales(sales, "BGS", 10.0, "")] == [510.0]
     assert [s["price"] for s in pc.comparable_sales(sales, "BGS", 10.0, "BLACK")] == [5000.0]
 
 
@@ -373,3 +377,32 @@ def test_noise_filter_does_not_eat_sets_named_collection():
                 "title": "Charizard 4/102 Celebrations Classic Collection PSA 9"}]
     assert pc.comparable_sales(classic, "PSA", 9.0) == []
     assert [s["price"] for s in pc.comparable_sales(classic, "PSA", 9.0, variants={"classic"})] == [930.0]
+
+
+def test_bgs10_black_followed_by_more_text_is_ambiguous_and_enters_no_basket():
+    # Achado do code review (2026-09-04). "BGS 10 Black <mais texto>" e AMBIGUO:
+    # o texto seguinte tanto pode ser o NOME da carta ("Black Kyurem EX") quanto o
+    # resto do titulo de uma Black Label de verdade escrita sem a palavra "Label"
+    # ("BGS 10 Black Base Set 4/102"). Aqui dentro nao existe o nome da carta, entao
+    # nao da pra decidir -- e deixar passar joga preco de etiqueta preta (5-10x) na
+    # cesta do BGS 10 comum. Ambiguo nao entra em cesta NENHUMA, mesma politica do
+    # titulo que cita duas notas.
+    assert pc._is_ambiguous_black_sale("BGS 10 Black Kyurem EX 154/160")
+    assert pc._is_ambiguous_black_sale("Charizard BGS 10 Black Base Set 4/102 1999 Vintage")
+    # NAO ambiguo: "Label" explicito, "black" encerrando a mencao, ou nome antes da nota
+    assert not pc._is_ambiguous_black_sale("Black Kyurem EX BGS 10 Black Label")
+    assert not pc._is_ambiguous_black_sale("Charizard 4/102 BGS 10 Black")
+    assert not pc._is_ambiguous_black_sale("Charizard BGS 10 Black - Base Set")
+    assert not pc._is_ambiguous_black_sale("Black Kyurem EX BGS 10")
+    assert not pc._is_ambiguous_black_sale("Charizard 4/102 BGS 10")
+    sales = [
+        {"date": "2026-08-01", "price": 1500.0, "title": "Charizard 4/102 BGS 10"},
+        {"date": "2026-08-02", "price": 1400.0, "title": "Black Kyurem EX 154 BGS 10"},
+        {"date": "2026-08-03", "price": 90000.0, "title": "Charizard BGS 10 Black Base Set 4/102"},
+        {"date": "2026-08-04", "price": 500.0, "title": "BGS 10 Black Kyurem EX 154/160"},
+        {"date": "2026-08-05", "price": 85000.0, "title": "Charizard 4/102 BGS 10 Black Label"},
+    ]
+    # nem a Black Label disfarcada (90000) nem o ambiguo (500) sujam a cesta comum
+    assert [s["price"] for s in pc.comparable_sales(sales, "BGS", 10.0, "")] == [1500.0, 1400.0]
+    # e a cesta BLACK so aceita a etiqueta preta EXPLICITA
+    assert [s["price"] for s in pc.comparable_sales(sales, "BGS", 10.0, "BLACK")] == [85000.0]

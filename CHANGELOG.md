@@ -47,10 +47,23 @@ importada cortava "collection" cru e deixava esses quatro sets sem referência n
 agora "collection" só é ruído quando não vem depois de "legendary", "radiant" ou
 "classic". Lote de verdade ("collection lot of 50", "collection bundle") continua fora.
 
+**Dois achados do code review desta versão** (não existem no scanner eBay — vale portar
+para lá):
+
+- O lookahead que consertou o falso positivo do Black Label criou um falso negativo na
+  direção perigosa: uma Black Label de verdade escrita sem "Label" e sem hífen
+  ("Charizard BGS 10 Black Base Set 4/102") caía na cesta do **BGS 10 comum** e inflava
+  a mediana (reproduzido: [1500, 1400] virava [1500, 1400, 90000]). Como "BGS 10 Black
+  X" é genuinamente ambíguo — X tanto pode ser o nome da carta quanto o resto do título
+  de uma etiqueta preta — e essa função não recebe o nome da carta, o ambíguo agora não
+  entra em cesta **nenhuma**, mesma política do título que cita duas notas.
+- `_OWNER_PREFIX` só casava um token antes do "'s", então "Lt. Surge's Electabuzz"
+  (Gym Heroes/Challenge, ambos no catálogo) não ganhava a 2ª tentativa do fallback.
+
 Junto: `_product_page` repetia a busca inteira em vez de chamar `_product_path`, então
 toda melhoria de match valia só para o link e nunca para slab/LP. Agora é uma resolução só.
 
-281 testes (offline, fixtures reais).
+284 testes (offline, fixtures reais).
 
 ## 0.4.3 — 2026-09-02 — link [referência] das cartas soltas = página do PriceCharting
 

@@ -169,3 +169,27 @@ def test_search_card_paths_unquotes_percent_encoded_slug():
     assert pc.slug_matches(paths[0], "Team Rocket's Mewtwo ex - 231/182", "231/182")
     assert pc.choose_path(paths, "Team Rocket's Mewtwo ex - 231/182", "231/182",
                           "SV10: Destined Rivals") == paths[0]
+
+
+def test_noise_sales_lots_packs_never_comparable():
+    # Venda que NAO e uma carta unica (lote, bundle, playset, booster, selado,
+    # colecao, "escolha", "set of", x10) entrava nas medianas e as puxava pra baixo.
+    # "pack fresh" e CONDICAO, nao produto: continua valendo.
+    sales = [
+        {"date": "2026-08-01", "price": 900.0, "title": "Charizard 4/102 Holo BGS 9.5 GEM MINT"},
+        {"date": "2026-08-02", "price": 90.0, "title": "2001 Base Set Expansion Pack #103 Charizard Holo BGS 9.5 GEM MINT"},
+        {"date": "2026-08-03", "price": 50.0, "title": "Charizard lot of 3 BGS 9.5"},
+        {"date": "2026-08-04", "price": 950.0, "title": "Charizard 4/102 pack fresh BGS 9.5"},
+        {"date": "2026-08-05", "price": 40.0, "title": "Charizard 4/102 BGS 9.5 sealed booster bundle"},
+        {"date": "2026-08-06", "price": 45.0, "title": "Charizard 4/102 BGS 9.5 - choose your card"},
+        {"date": "2026-08-07", "price": 30.0, "title": "Charizard 4/102 BGS 9.5 set of 3"},
+        {"date": "2026-08-08", "price": 35.0, "title": "Charizard 4/102 BGS 9.5 x10 collection"},
+    ]
+    assert [s["price"] for s in pc.comparable_sales(sales, "BGS", 9.5)] == [900.0, 950.0]
+    lp = [
+        {"date": "2026-08-01", "price": 300.0, "title": "Charizard 4/102 Holo LP"},
+        {"date": "2026-08-02", "price": 120.0, "title": "Charizard Venusaur Blastoise trio LP bundle"},
+        {"date": "2026-08-03", "price": 100.0, "title": "Charizard 4/102 LP x10 playset"},
+        {"date": "2026-08-04", "price": 310.0, "title": "Charizard 4/102 LP pack fresh"},
+    ]
+    assert [s["price"] for s in pc.lp_sales(lp)] == [300.0, 310.0]

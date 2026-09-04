@@ -295,6 +295,14 @@ def variant_tokens(text: str) -> frozenset[str]:
 
 
 _LANG_NOISE = re.compile(r"\b(japanese|korean|chinese|german|french|italian|spanish)\b", re.I)
+# Venda que NÃO é uma carta única (lote, bundle, playset, booster/pack, selado,
+# coleção, "escolha", "set of", x10) nunca é comparável — casos reais: "Expansion
+# Pack #103 Charizard BGS 9.5" e o trio "Charizard Venusaur Blastoise LP" entravam
+# nas medianas e as derrubavam. "pack fresh" é CONDIÇÃO, não produto.
+_NOISE_SALE_RE = re.compile(
+    r"\b(lots?|bundle|playset|booster|sealed|collection|choose|pick|set\s+of"
+    r"|x\s*\d{2,}|\d{2,}\s*x)\b"
+    r"|\bpacks?\b(?![\s-]*fresh)", re.I)
 # Qualquer menção "<certificadora> <nota>" no título — usada para exigir que o
 # anúncio cite UMA só nota (título "PSA 9 … comps PSA 10" não entra em nenhuma cesta).
 # GMA/HGA/AGS/KSA/RCG/CSG entraram no backport do eBay (2026-09-03): sem elas um
@@ -343,7 +351,7 @@ def comparable_sales(sales: list[dict], grader: str, value: float, qualifier: st
     out = []
     for s in sales:
         t = s["title"]
-        if s.get("price", 0) <= 0 or _LANG_NOISE.search(t):
+        if s.get("price", 0) <= 0 or _LANG_NOISE.search(t) or _NOISE_SALE_RE.search(t):
             continue
         if _grade_mentions(t) != wanted:
             continue  # nenhuma menção, outra nota, ou mais de uma nota citada
@@ -379,7 +387,8 @@ def lp_sales(sales: list[dict], variants: frozenset[str] = frozenset()) -> list[
     out = []
     for s in sales:
         t = s["title"]
-        if s.get("price", 0) <= 0 or _LANG_NOISE.search(t) or not _LP_RE.search(t):
+        if s.get("price", 0) <= 0 or _LANG_NOISE.search(t) or _NOISE_SALE_RE.search(t) \
+                or not _LP_RE.search(t):
             continue
         if _ANY_GRADE_RE.search(t) or _BARE_GRADER_RE.search(t):
             continue

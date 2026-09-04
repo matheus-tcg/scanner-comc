@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.4.4 — 2026-09-04 — backport do resolvedor do PriceCharting (8 correções do scanner eBay)
+
+O `pc_sales.py` do scanner eBay é um port deste módulo (feito no commit `dd952ba`).
+Depois do port, oito bugs foram achados e corrigidos lá — todos verificados por
+sondagem real do `pricecharting.com` — e nunca tinham voltado para cá. Voltam agora,
+cada um com teste. Efeito prático: menos carta "sem página" no PriceCharting (referência
+de slab e link `[referência]`) e mediana mais limpa.
+
+**Comparabilidade das vendas (mediana de slab / LP):**
+
+- `BGS 10 Black Kyurem EX` (nota ANTES do nome) era lido como Black Label — o "black"
+  do NOME da carta ia para a cesta de etiqueta preta, ~5x mais cara. A regex só
+  protegia a ordem inversa.
+- `_ANY_GRADE_RE` não conhecia **GMA, HGA, AGS, KSA, RCG, CSG**: um título que citava
+  duas notas parecia citar só uma, e um slab dessas casas passava por carta solta em
+  `lp_sales`.
+- **Lote/bundle/playset/booster/selado/coleção/"escolha"/"set of"/x10** entravam nas
+  medianas e as puxavam para baixo (`_NOISE_SALE_RE`, em `comparable_sales` **e** em
+  `lp_sales`). `pack fresh` é condição, não produto: segue valendo.
+
+**Resolução da página da carta (nome + número + set):**
+
+- Slug percent-encoded: `team-rocket%27s-mewtwo-ex-231` nunca casava o apóstrofo do
+  nome — toda carta "de dono" de Destined Rivals ficava sem página.
+- `console_matches` tolera `vs`, `&` e palavras coladas: `team-magma-&-team-aqua` e
+  `fire-red-&-leaf-green`. Continua rejeitando idioma/edição diferentes
+  (`japanese-base-set` e `base-set-2` não casam `Base Set`).
+- `pc_console_label`: prefixo de série com hífen (`SM - Unbroken Bonds`) e os
+  **"Base Set" de série**, que o PC arquiva com o nome da SÉRIE (`SM Base Set` →
+  `pokemon-sun-&-moon`).
+- **O prefixo de letras faz parte do número**: `SV49`, `TG23`, `H29`, `AR1`, `SL10`
+  (o slug é `charizard-gx-sv49`). Antes virava `49` e casava a carta errada — Hidden
+  Fates tem Charizard GX #9 **e** #SV49. Subconjuntos (Shiny Vault, Trainer Gallery,
+  Classic Collection, Galarian Gallery, Radiant Collection) ficam no console do set-PAI.
+- **Grafias do PC**: `gold`/`prime`/`e4` opcionais, `mega` == `M`, `lv-x`/`lvx`/`Lv.X`
+  o mesmo token, Tag Team com ordem invertida (só quando o nome tem `&`), nome com
+  parêntese sem fechar e número colado no hífen (`Mimikyu -160/091`), e 2ª tentativa
+  sem o prefixo de dono (`kyogre-3` para `Team Aqua's Kyogre`) — sempre no MESMO
+  console e MESMO número.
+
+Junto: `_product_page` repetia a busca inteira em vez de chamar `_product_path`, então
+toda melhoria de match valia só para o link e nunca para slab/LP. Agora é uma resolução só.
+
+280 testes (offline, fixtures reais).
+
 ## 0.4.3 — 2026-09-02 — link [referência] das cartas soltas = página do PriceCharting
 
 - Decisão do operador: o link `[referência]` de raw NM/EX-NM passa a ser a página exata da carta no PriceCharting (vendas eBay, gráfico, PSA 10/9); o PREÇO continua o TCGplayer market. Só para deals aprovados (1-2 requests cada); sem página/erro → link do TCGplayer (`pc_link_missing`/`pc_link_error` no funil).

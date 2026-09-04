@@ -186,4 +186,4 @@ results/                 saídas (gitignored)
 
 - Código = **branch + PR**; nunca push direto na `main`.
 - Dados de scan, `.env`, caches e perfis de navegador não entram no repo.
-- Versão: **0.4.3** (`pyproject.toml` + `CHANGELOG.md`, 2026-09-02).
+- Versão: **0.4.4** (`pyproject.toml` + `CHANGELOG.md`, 2026-09-04).

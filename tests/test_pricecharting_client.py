@@ -113,3 +113,26 @@ def test_product_page_url_tolerates_page_without_tables(monkeypatch, tmp_path):
     monkeypatch.setattr(pc, "fetch_page", lambda url, cache_dir=None: search if "search-products" in url else bare)
     assert pc.product_page_url("Charizard ex", "006/165", "SV: Scarlet & Violet 151",
                                cache_dir=str(tmp_path)) == "https://www.pricecharting.com/game/pokemon-scarlet-&-violet-151/charizard-ex-6"
+
+
+# --- backport do scanner eBay (src/pc_sales.py, 2026-09-03) ---------------------
+# Os 8 bugs abaixo foram achados DEPOIS do port COMC -> eBay, corrigidos la e
+# verificados por sondagem real do pricecharting.com. Voltam para ca com teste.
+
+def test_black_label_sale_requires_label_context_in_both_word_orders():
+    # A regex era assimetrica: protegia "Black Kyurem EX BGS 10" mas lia
+    # "BGS 10 Black Kyurem EX" (nota ANTES do nome) como Black Label.
+    assert not pc._is_black_label_sale("BGS 10 Black Kyurem EX 154/160 Boundaries Crossed")
+    assert not pc._is_black_label_sale("Black Kyurem EX BGS 10 Boundaries Crossed")
+    assert pc._is_black_label_sale("Black Kyurem EX BGS 10 Black Label")
+    assert pc._is_black_label_sale("Charizard 4/102 BGS 10 Black")
+    assert pc._is_black_label_sale("Charizard BGS 10 Black - Base Set")
+    assert pc._is_black_label_sale("Charizard Black BGS 10 Base Set")
+    sales = [
+        {"date": "2026-08-01", "price": 500.0, "title": "BGS 10 Black Kyurem EX 154/160"},
+        {"date": "2026-08-02", "price": 520.0, "title": "BGS 10 Black Kyurem EX 154/160 mint"},
+        {"date": "2026-08-03", "price": 510.0, "title": "Black Kyurem EX 154 BGS 10"},
+        {"date": "2026-08-04", "price": 5000.0, "title": "Black Kyurem EX BGS 10 Black Label"},
+    ]
+    assert [s["price"] for s in pc.comparable_sales(sales, "BGS", 10.0, "")] == [500.0, 520.0, 510.0]
+    assert [s["price"] for s in pc.comparable_sales(sales, "BGS", 10.0, "BLACK")] == [5000.0]

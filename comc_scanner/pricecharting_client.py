@@ -484,12 +484,15 @@ def search_card_paths(body: str) -> list[str]:
 # --- guardas de match (adaptadas do CardTrader pricecharting_ref.py) -----------
 
 def norm_number(number) -> str:
-    """'006/165' → '6'; '4/102' → '4'; '95b' → '95'. Sem dígito → ''."""
+    """'006/165' → '6'; '4/102' → '4'; '95b' → '95'; 'SV49' → 'sv49'; 'TG04/TG30' → 'tg4';
+    'H09' → 'h9'. O prefixo de letras FAZ PARTE do número (no PriceCharting:
+    charizard-gx-sv49, umbreon-h29, arceus-ar1 — sondagem 2026-09-03); zeros à
+    esquerda caem. Sem dígito → ''."""
     if number is None:
         return ""
-    head = str(number).strip().split("/", 1)[0]
-    digits = re.sub(r"\D", "", head)
-    return digits.lstrip("0") or ("0" if digits else "")
+    head = re.sub(r"[^a-z0-9]", "", str(number).strip().split("/", 1)[0].lower())
+    m = re.match(r"^([a-z]*)0*(\d+)", head)
+    return (m.group(1) + m.group(2)) if m else ""
 
 
 def _norm_token(t: str) -> str:
@@ -523,13 +526,20 @@ PC_CONSOLE_ALIASES = {
 # Prefixo de série escrito com hífen ("SM - Unbroken Bonds", "XY - Evolutions") —
 # sem ':', então o _CODE_PREFIX não pegava.
 _SERIES_PREFIX = re.compile(r"^(?:SM|XY|SWSH|SV|BW|DP|HGSS)\s+-\s+", re.I)
+# Subconjuntos que o PriceCharting arquiva no console do set-PAI (sondagem 2026-09-03):
+# "Hidden Fates: Shiny Vault" → pokemon-hidden-fates, "… Trainer Gallery" →
+# pokemon-brilliant-stars, "Celebrations: Classic Collection" → pokemon-celebrations,
+# "Crown Zenith: Galarian Gallery" → pokemon-crown-zenith, "Radiant Collection" → o pai.
+_SUBSET_SUFFIX = re.compile(
+    r"(?::\s*(?:Shiny Vault|Galarian Gallery|Classic Collection|Radiant Collection)"
+    r"|\s+Trainer Gallery)\s*$", re.I)
 
 
 def pc_console_label(set_label) -> str:
     """Nome de set do catálogo → nome do CONSOLE do PriceCharting: aliases dos
-    'Base Set' de série e prefixos/códigos fora."""
+    'Base Set' de série, prefixos/códigos fora, subconjunto → set-pai."""
     raw = str(set_label or "").strip()
-    return clean_set_name(PC_CONSOLE_ALIASES.get(raw, raw)).strip()
+    return _SUBSET_SUFFIX.sub("", clean_set_name(PC_CONSOLE_ALIASES.get(raw, raw))).strip()
 
 
 def clean_set_name(set_label) -> str:
@@ -548,10 +558,11 @@ def slug_matches(path: str, card_name, number) -> bool:
         return False
     slug = parts[-1].lower()
     num = norm_number(number)
-    if not num or not re.search(rf"(?:^|-){re.escape(num)}$", slug):
+    raw_tokens = slug.split("-")
+    # último token do slug é o número, comparado CANONIZADO (tg04 == TG4, sv49 != 49)
+    if not num or len(raw_tokens) < 2 or norm_number(raw_tokens[-1]) != num:
         return False
-    slug_tokens = [_norm_token(t) for t in slug.split("-")]
-    slug_tokens = slug_tokens[:-1]  # drop o número final
+    slug_tokens = [_norm_token(t) for t in raw_tokens[:-1]]
     tokens = _name_tokens(card_name)
     if not tokens or not slug_tokens or slug_tokens[0] != tokens[0]:
         return False
@@ -598,7 +609,11 @@ def _product_path(card_name, number, set_label, cache_dir: str | None = None) ->
     set_name = pc_console_label(set_label)
     base_name = clean_card_name(card_name)
     num = norm_number(number)
-    query = " ".join(p for p in ("pokemon", set_name, base_name, num) if p)
+    head = str(number or "").strip().split("/", 1)[0].strip()
+    # número com letras vai CRU na busca ("SV49", "TG04", "H29": 1 resultado exato);
+    # só-dígito continua canonizado ("006/165" → "6", cache do dia intacto)
+    qnum = head if re.match(r"^[A-Za-z]", head) else num
+    query = " ".join(p for p in ("pokemon", set_name, base_name, qnum) if p)
     body = fetch_page(f"{BASE_URL}/search-products?q={urllib.parse.quote(query)}&type=prices",
                       cache_dir=cache_dir)
     path = choose_path(search_card_paths(body), card_name, number, set_label)

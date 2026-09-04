@@ -230,3 +230,65 @@ def test_console_matches_series_prefix_and_series_base_sets():
     assert not pc.console_matches("/game/pokemon-base-set/charizard-4", "SM Base Set")
     assert pc.pc_console_label("SM Base Set") == "Sun & Moon"
     assert pc.pc_console_label("Base Set") == "Base Set"
+
+
+def test_norm_number_keeps_letter_prefix_of_the_number():
+    # O prefixo de letras FAZ PARTE do numero no PC: charizard-gx-sv49, umbreon-h29,
+    # arceus-ar1, rayquaza-sl10 (sondagem real 2026-09-03).
+    assert pc.norm_number("SV49") == "sv49"
+    assert pc.norm_number("TG04/TG30") == "tg4"
+    assert pc.norm_number("H09") == "h9"
+    assert pc.norm_number("AR1") == "ar1"
+    # comportamento antigo preservado para numero so-digito
+    assert pc.norm_number("006/165") == "6"
+    assert pc.norm_number("4/102") == "4"
+    assert pc.norm_number("95b") == "95"
+    assert pc.norm_number(None) == "" and pc.norm_number("promo") == ""
+
+
+def test_slug_matches_keeps_letter_prefixed_numbers():
+    assert pc.slug_matches("/game/pokemon-hidden-fates/charizard-gx-sv49", "Charizard GX", "SV49")
+    assert pc.slug_matches("/game/pokemon-brilliant-stars/umbreon-vmax-tg23", "Umbreon VMAX", "TG23")
+    assert pc.slug_matches("/game/pokemon-astral-radiance/machamp-tg04", "Machamp", "TG04/TG30")
+    assert pc.slug_matches("/game/pokemon-astral-radiance/machamp-tg4", "Machamp", "TG04")
+    assert pc.slug_matches("/game/pokemon-aquapolis/umbreon-h29", "Umbreon", "H29")
+    assert pc.slug_matches("/game/pokemon-arceus/arceus-ar1", "Arceus", "AR1")
+    assert pc.slug_matches("/game/pokemon-call-of-legends/rayquaza-sl10", "Rayquaza", "SL10")
+    # o prefixo faz parte do numero: Hidden Fates tem Charizard GX #9 E #SV49
+    assert not pc.slug_matches("/game/pokemon-hidden-fates/charizard-gx-9", "Charizard GX", "SV49")
+    assert not pc.slug_matches("/game/pokemon-hidden-fates/charizard-gx-sv49", "Charizard GX", "49")
+    assert not pc.slug_matches("/game/pokemon-hidden-fates/charizard-gx-sv49", "Charizard GX", "SV4")
+
+
+def test_console_matches_subsets_live_in_parent_set_console():
+    # O PC arquiva os subconjuntos no console do set-PAI (sondagem real 2026-09-03).
+    assert pc.console_matches("/game/pokemon-hidden-fates/charizard-gx-sv49", "Hidden Fates: Shiny Vault")
+    assert pc.console_matches("/game/pokemon-shining-fates/charizard-vmax-sv107", "Shining Fates: Shiny Vault")
+    assert pc.console_matches("/game/pokemon-brilliant-stars/umbreon-vmax-tg23",
+                              "SWSH09: Brilliant Stars Trainer Gallery")
+    assert pc.console_matches("/game/pokemon-astral-radiance/machamp-tg04",
+                              "SWSH10: Astral Radiance Trainer Gallery")
+    assert pc.console_matches("/game/pokemon-celebrations/charizard-4", "Celebrations: Classic Collection")
+    assert pc.console_matches("/game/pokemon-crown-zenith/mewtwo-vstar-gg44",
+                              "SWSH: Crown Zenith: Galarian Gallery")
+    assert pc.console_matches("/game/pokemon-generations/flareon-ex-rc28", "Generations: Radiant Collection")
+    assert pc.console_matches("/game/pokemon-legendary-treasures/mew-ex-rc24",
+                              "Legendary Treasures: Radiant Collection")
+    # nao mistura os dois "Shiny Vault"
+    assert not pc.console_matches("/game/pokemon-shining-fates/charizard-vmax-sv107", "Hidden Fates: Shiny Vault")
+    assert not pc.console_matches("/game/pokemon-hidden-fates/charizard-gx-sv49", "Shining Fates: Shiny Vault")
+    assert pc.pc_console_label("Hidden Fates: Shiny Vault") == "Hidden Fates"
+    assert pc.pc_console_label("SWSH09: Brilliant Stars Trainer Gallery") == "Brilliant Stars"
+
+
+def test_product_path_query_uses_parent_console_and_raw_number(monkeypatch):
+    seen = []
+
+    def fake_fetch(url, cache_dir=None):
+        seen.append(url)
+        return '<a href="/game/pokemon-hidden-fates/charizard-gx-sv49">x</a>'
+
+    monkeypatch.setattr(pc, "fetch_page", fake_fetch)
+    assert pc.product_page_url("Charizard GX", "SV49", "Hidden Fates: Shiny Vault") ==         "https://www.pricecharting.com/game/pokemon-hidden-fates/charizard-gx-sv49"
+    q = seen[0].split("q=", 1)[1].split("&", 1)[0]
+    assert "SV49" in q and "Hidden" in q and "Shiny" not in q, q

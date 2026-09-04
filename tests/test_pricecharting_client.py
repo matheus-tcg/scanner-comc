@@ -136,3 +136,23 @@ def test_black_label_sale_requires_label_context_in_both_word_orders():
     ]
     assert [s["price"] for s in pc.comparable_sales(sales, "BGS", 10.0, "")] == [500.0, 520.0, 510.0]
     assert [s["price"] for s in pc.comparable_sales(sales, "BGS", 10.0, "BLACK")] == [5000.0]
+
+
+def test_foreign_grader_mention_makes_sale_ambiguous():
+    # GMA/HGA/AGS/KSA/RCG/CSG faltavam em _ANY_GRADE_RE: o titulo citava DUAS
+    # notas mas so uma era vista, e a venda entrava na cesta como se fosse limpa.
+    sales = [
+        {"date": "2026-08-01", "price": 900.0, "title": "Charizard 4/102 PSA 10"},
+        {"date": "2026-08-02", "price": 200.0, "title": "Charizard 4/102 PSA 10 vs GMA 10"},
+        {"date": "2026-08-03", "price": 210.0, "title": "Charizard 4/102 HGA 10 crossover PSA 10"},
+    ]
+    assert [s["price"] for s in pc.comparable_sales(sales, "PSA", 10.0)] == [900.0]
+    # e um slab dessas certificadoras nao passa mais por carta solta LP
+    lp = [
+        {"date": "2026-08-01", "price": 300.0, "title": "Charizard 4/102 LP"},
+        {"date": "2026-08-02", "price": 700.0, "title": "Charizard 4/102 LP CSG 8"},
+        {"date": "2026-08-03", "price": 650.0, "title": "Charizard 4/102 LP AGS 8.5"},
+        {"date": "2026-08-04", "price": 640.0, "title": "Charizard 4/102 LP KSA 9"},
+        {"date": "2026-08-05", "price": 630.0, "title": "Charizard 4/102 LP RCG 9"},
+    ]
+    assert [s["price"] for s in pc.lp_sales(lp)] == [300.0]

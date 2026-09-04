@@ -297,8 +297,12 @@ def variant_tokens(text: str) -> frozenset[str]:
 _LANG_NOISE = re.compile(r"\b(japanese|korean|chinese|german|french|italian|spanish)\b", re.I)
 # Qualquer menção "<certificadora> <nota>" no título — usada para exigir que o
 # anúncio cite UMA só nota (título "PSA 9 … comps PSA 10" não entra em nenhuma cesta).
+# GMA/HGA/AGS/KSA/RCG/CSG entraram no backport do eBay (2026-09-03): sem elas um
+# slab dessas certificadoras passava por carta solta em `lp_sales`, e um título que
+# cita duas notas ("PSA 10 vs GMA 10") parecia citar só uma.
 _ANY_GRADE_RE = re.compile(
-    r"\b(PSA|BGS|BECKETT|CGC|SGC|TAG|ACE|MNT)\s*-?\s*(10|[1-9](?:\.5)?)(?![\d.])", re.I)
+    r"\b(PSA|BGS|BECKETT|CGC|SGC|TAG|ACE|MNT|GMA|HGA|AGS|KSA|RCG|CSG)"
+    r"\s*-?\s*(10|[1-9](?:\.5)?)(?![\d.])", re.I)
 _GRADER_CANON = {"BECKETT": "BGS"}
 _CGC_PRISTINE_RE = re.compile(r"\bCGC\s*-?\s*10\s*(?:Pristine)\b", re.I)
 

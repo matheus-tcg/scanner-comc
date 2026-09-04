@@ -156,3 +156,16 @@ def test_foreign_grader_mention_makes_sale_ambiguous():
         {"date": "2026-08-05", "price": 630.0, "title": "Charizard 4/102 LP RCG 9"},
     ]
     assert [s["price"] for s in pc.lp_sales(lp)] == [300.0]
+
+
+def test_search_card_paths_unquotes_percent_encoded_slug():
+    # Caso REAL 2026-09-03: "Team Rocket's Mewtwo ex 231/182" (Destined Rivals) vem
+    # como /game/pokemon-destined-rivals/team-rocket%27s-mewtwo-ex-231 -- o %27
+    # impedia o match do slug e a carta ficava sem pagina no PriceCharting.
+    body = ('<a href="https://www.pricecharting.com/game/pokemon-destined-rivals/'
+            'team-rocket%27s-mewtwo-ex-231">x</a>')
+    paths = pc.search_card_paths(body)
+    assert paths == ["/game/pokemon-destined-rivals/team-rocket's-mewtwo-ex-231"]
+    assert pc.slug_matches(paths[0], "Team Rocket's Mewtwo ex - 231/182", "231/182")
+    assert pc.choose_path(paths, "Team Rocket's Mewtwo ex - 231/182", "231/182",
+                          "SV10: Destined Rivals") == paths[0]

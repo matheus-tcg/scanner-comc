@@ -657,7 +657,10 @@ def choose_path(paths: list[str], card_name, number, set_label) -> str | None:
     return min(matches, key=lambda p: len(p.rsplit("/", 1)[-1]))
 
 
-_OWNER_PREFIX = re.compile(r"^(?:team\s+\w+|[\w.]+)'s\s+", re.I)
+# Prefixo de dono: "Team Aqua's", "Blaine's" e tambem os de DUAS palavras
+# ("Lt. Surge's", "Professor Oak's" — Gym Heroes/Challenge estao no catalogo).
+# So "'s": "Farfetch'd" nao e dono e nao e tocado.
+_OWNER_PREFIX = re.compile(r"^(?:\w[\w.]*\s+)?[\w.]+'s\s+", re.I)
 
 
 def _product_path(card_name, number, set_label, cache_dir: str | None = None) -> str | None:

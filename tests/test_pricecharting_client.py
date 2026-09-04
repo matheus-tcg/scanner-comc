@@ -406,3 +406,27 @@ def test_bgs10_black_followed_by_more_text_is_ambiguous_and_enters_no_basket():
     assert [s["price"] for s in pc.comparable_sales(sales, "BGS", 10.0, "")] == [1500.0, 1400.0]
     # e a cesta BLACK so aceita a etiqueta preta EXPLICITA
     assert [s["price"] for s in pc.comparable_sales(sales, "BGS", 10.0, "BLACK")] == [85000.0]
+
+
+def test_owner_prefix_handles_two_word_owners():
+    # Gym Heroes / Gym Challenge estao no catalogo e tem "Lt. Surge's ..." — dono de
+    # DUAS palavras, que a regex do backport nao pegava (so casava um token antes do
+    # "'s"). Sem isso essas cartas nao ganhavam a 2a tentativa do fallback.
+    assert pc._OWNER_PREFIX.sub("", "Lt. Surge's Electabuzz") == "Electabuzz"
+    assert pc._OWNER_PREFIX.sub("", "Team Aqua's Kyogre") == "Kyogre"
+    assert pc._OWNER_PREFIX.sub("", "Blaine's Charizard") == "Charizard"
+    assert pc._OWNER_PREFIX.sub("", "Rocket's Zapdos") == "Zapdos"
+    # nao mexe em nome que nao e "de dono"
+    assert pc._OWNER_PREFIX.sub("", "Charizard") == "Charizard"
+    assert pc._OWNER_PREFIX.sub("", "Ho-Oh") == "Ho-Oh"
+    assert pc._OWNER_PREFIX.sub("", "Farfetch'd") == "Farfetch'd"
+
+
+def test_product_path_fallback_for_two_word_owner(monkeypatch):
+    # o PC escreve so "electabuzz-2" para "Lt. Surge's Electabuzz" (Gym Heroes)
+    html = '<a href="/game/pokemon-gym-heroes/electabuzz-2">a</a>'
+    monkeypatch.setattr(pc, "fetch_page", lambda url, cache_dir=None: html)
+    assert pc.product_page_url("Lt. Surge's Electabuzz", "2", "Gym Heroes") ==         "https://www.pricecharting.com/game/pokemon-gym-heroes/electabuzz-2"
+    # e continua sem trocar de console nem de numero
+    assert pc.product_page_url("Lt. Surge's Electabuzz", "3", "Gym Heroes") is None
+    assert pc.product_page_url("Lt. Surge's Electabuzz", "2", "Gym Challenge") is None

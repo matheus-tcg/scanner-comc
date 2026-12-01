@@ -173,7 +173,7 @@ class Settings:
     tcgcsv_force_refresh: bool = True    # sempre baixa o snapshot do dia (nunca reaproveita ontem)
     tcgdex_fallback: bool = True
     pc_cache_dir: str = field(default_factory=lambda: str(CACHE_DIR / "pc" / uuid4().hex))
-    http_user_agent: str = "comc-scanner/0.3 (+https://github.com/matheuscllm-lgtm/scanner-comc)"
+    http_user_agent: str = "comc-scanner/0.3 (+https://github.com/matheus-tcg/scanner-comc)"
 
     cache_dir: Path = field(default=CACHE_DIR)
     results_dir: Path = field(default=RESULTS_DIR)
@@ -238,5 +238,5 @@ def load_settings(env_file: Path | None = None) -> Settings:
         tcgdex_fallback=_get_bool("TCGDEX_FALLBACK", True),
         pc_cache_dir=str(Path(_get("PC_CACHE_DIR") or CACHE_DIR / "pc") / uuid4().hex),
         http_user_agent=_get("HTTP_USER_AGENT")
-        or "comc-scanner/0.3 (+https://github.com/matheuscllm-lgtm/scanner-comc)",
+        or "comc-scanner/0.3 (+https://github.com/matheus-tcg/scanner-comc)",
     )

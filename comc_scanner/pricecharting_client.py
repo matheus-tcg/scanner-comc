@@ -106,10 +106,6 @@ class PcError(RuntimeError):
 
 _last_request_at = [0.0]
 _CODE_PREFIX = re.compile(r"^[A-Za-z0-9]{2,6}:\s*")
-# Marcador de era com hífen do catálogo tcgcsv ("XY - Evolutions", "SM - Team Up"): o
-# PriceCharting nomeia o console só pelo set ("pokemon-evolutions"). Sem tirar o
-# marcador, NENHUMA carta dos sets "XY - …"/"SM - …" casava página (achado 2026-11-16).
-_ERA_DASH_PREFIX = re.compile(r"^(?:XY|SM)\s+-\s+", re.I)
 # Palavras de variante toleradas no SLUG da busca (não confundir com ``variant_tokens``).
 _VARIANT_TOKENS = {"holo", "reverse", "1st", "edition", "shadowless", "unlimited", "promo"}
 
@@ -362,10 +358,27 @@ _LANG_NOISE = re.compile(
     r"\b(japanese|korean|chinese|german|french|italian|spanish|portuguese|thai|indonesian)\b",
     re.I,
 )
+# Venda que NÃO é uma carta única (lote, bundle, playset, booster/pack, selado,
+# coleção, "escolha", "set of", x10) nunca é comparável — casos reais: "Expansion
+# Pack #103 Charizard BGS 9.5" e o trio "Charizard Venusaur Blastoise LP" entravam
+# nas medianas e as derrubavam. "pack fresh" é CONDIÇÃO, não produto.
+# Adaptação COMC: "Collection" é NOME DE SET em 4 sets do catálogo (Legendary
+# Collection; Generations / Legendary Treasures: Radiant Collection; Celebrations:
+# Classic Collection). Com "collection" cru, TODA venda desses sets era descartada e
+# eles ficavam sem referência nenhuma — daí os lookbehinds.
+_NOISE_SALE_RE = re.compile(
+    r"\b(lots?|bundle|playset|booster|sealed|choose|pick|set\s+of"
+    r"|x\s*\d{2,}|\d{2,}\s*x)\b"
+    r"|(?<!legendary )(?<!radiant )(?<!classic )\bcollections?\b"
+    r"|\bpacks?\b(?![\s-]*fresh)", re.I)
 # Qualquer menção "<certificadora> <nota>" no título — usada para exigir que o
 # anúncio cite UMA só nota (título "PSA 9 … comps PSA 10" não entra em nenhuma cesta).
+# GMA/HGA/AGS/KSA/RCG/CSG entraram no backport do eBay (2026-09-03): sem elas um
+# slab dessas certificadoras passava por carta solta em `lp_sales`, e um título que
+# cita duas notas ("PSA 10 vs GMA 10") parecia citar só uma.
 _ANY_GRADE_RE = re.compile(
-    r"\b(PSA|BGS|BECKETT|CGC|SGC|TAG|ACE|MNT)\s*-?\s*(10|[1-9](?:\.5)?)(?![\d.])", re.I)
+    r"\b(PSA|BGS|BECKETT|CGC|SGC|TAG|ACE|MNT|GMA|HGA|AGS|KSA|RCG|CSG)"
+    r"\s*-?\s*(10|[1-9](?:\.5)?)(?![\d.])", re.I)
 _GRADER_CANON = {"BECKETT": "BGS"}
 _CGC_PRISTINE_RE = re.compile(r"\bCGC\s*-?\s*10\s*(?:Pristine)\b", re.I)
 
@@ -373,12 +386,35 @@ _CGC_PRISTINE_RE = re.compile(r"\bCGC\s*-?\s*10\s*(?:Pristine)\b", re.I)
 # Etiqueta preta da BGS num TÍTULO de venda: só "Black Label" ou "black" colado em
 # "BGS 10" (antes ou depois). "Black Kyurem BGS 10" tem "black" no NOME da carta —
 # não é Black Label (achado do review da PR A).
+# "BGS 10 Black" só conta quando "black" ENCERRA a menção (fim do título ou
+# pontuação): "BGS 10 Black Kyurem EX" (nota antes do nome) não é Black Label
+# (review PR A do scanner eBay, 2026-09-03 — a regex original só protegia a ordem
+# inversa, "Black Kyurem EX BGS 10").
 _BLACK_LABEL_SALE_RE = re.compile(
-    r"\bblack[\s-]*label\b|\bBGS\s*-?\s*10\s+black\b|\bblack\s+BGS\s*-?\s*10\b", re.I)
+    r"\bblack[\s-]*label\b"
+    r"|\bBGS\s*-?\s*10\s+black\b(?!\s+[A-Za-z0-9])"
+    r"|\bblack\s+BGS\s*-?\s*10\b", re.I)
+
+
+# "BGS 10 Black <mais texto>" é AMBÍGUO: o texto seguinte tanto pode ser o NOME da
+# carta ("BGS 10 Black Kyurem EX") quanto o resto do título de uma Black Label de
+# verdade escrita sem a palavra "Label" ("BGS 10 Black Base Set 4/102"). Aqui não
+# existe o nome da carta para desempatar, e o erro tem direção perigosa: deixar passar
+# joga preço de etiqueta preta (5-10x) na cesta do BGS 10 comum e INFLA a referência.
+# Ambíguo não entra em cesta NENHUMA — mesma política do título que cita duas notas
+# (achado do code review 2026-09-04; ainda não portado de volta para o eBay).
+_AMBIGUOUS_BLACK_SALE_RE = re.compile(r"\bBGS\s*-?\s*10\s+black\s+[A-Za-z0-9]", re.I)
 
 
 def _is_black_label_sale(title: str) -> bool:
     return _BLACK_LABEL_SALE_RE.search(title or "") is not None
+
+
+def _is_ambiguous_black_sale(title: str) -> bool:
+    """True quando não dá para dizer se "black" é etiqueta preta ou nome da carta."""
+    t = title or ""
+    return (_AMBIGUOUS_BLACK_SALE_RE.search(t) is not None
+            and _BLACK_LABEL_SALE_RE.search(t) is None)
 
 
 def _grade_mentions(title: str) -> set[tuple[str, float]]:
@@ -400,7 +436,7 @@ def comparable_sales(sales: list[dict], grader: str, value: float, qualifier: st
     out = []
     for s in sales:
         t = s["title"]
-        if s.get("price", 0) <= 0 or _LANG_NOISE.search(t):
+        if s.get("price", 0) <= 0 or _LANG_NOISE.search(t) or _NOISE_SALE_RE.search(t):
             continue
         if _grade_mentions(t) != wanted:
             continue  # nenhuma menção, outra nota, ou mais de uma nota citada
@@ -410,8 +446,11 @@ def comparable_sales(sales: list[dict], grader: str, value: float, qualifier: st
                 continue
             if qualifier == "GEM" and pristine:
                 continue
-        if grader == "BGS" and value == 10.0 and (qualifier == "BLACK") != _is_black_label_sale(t):
-            continue
+        if grader == "BGS" and value == 10.0:
+            if _is_ambiguous_black_sale(t):
+                continue  # não dá para dizer se é etiqueta preta: não serve a cesta nenhuma
+            if (qualifier == "BLACK") != _is_black_label_sale(t):
+                continue
         if variant_tokens(t) != variants:
             continue
         out.append(s)
@@ -436,7 +475,8 @@ def lp_sales(sales: list[dict], variants: frozenset[str] = frozenset()) -> list[
     out = []
     for s in sales:
         t = s["title"]
-        if s.get("price", 0) <= 0 or _LANG_NOISE.search(t) or not _LP_RE.search(t):
+        if s.get("price", 0) <= 0 or _LANG_NOISE.search(t) or _NOISE_SALE_RE.search(t) \
+                or not _LP_RE.search(t):
             continue
         if _ANY_GRADE_RE.search(t) or _BARE_GRADER_RE.search(t):
             continue
@@ -532,13 +572,16 @@ def sales_reference(comps: list[dict], url: str, what: str, allow_thin: bool = T
 # --- busca e página da carta ----------------------------------------------------
 
 def search_card_paths(body: str) -> list[str]:
-    """Paths ``/game/...`` da página de busca (hrefs vêm ABSOLUTOS desde 2026-08)."""
+    """Paths ``/game/...`` da página de busca (hrefs vêm ABSOLUTOS desde 2026-08).
+    Percent-encoding do slug é desfeito (``team-rocket%27s-mewtwo-ex-231`` →
+    ``team-rocket's-mewtwo-ex-231``): sem isso o apóstrofo do nome nunca casa
+    (caso real 2026-09-03, Destined Rivals)."""
     paths = re.findall(
         r'href="(?:https?://www\.pricecharting\.com)?(/game/[^"#?]+)"', body)
     seen: set[str] = set()
     out: list[str] = []
     for p in paths:
-        p = html_mod.unescape(p)
+        p = urllib.parse.unquote(html_mod.unescape(p))
         if p not in seen:
             seen.add(p)
             out.append(p)
@@ -548,12 +591,15 @@ def search_card_paths(body: str) -> list[str]:
 # --- guardas de match (adaptadas do CardTrader pricecharting_ref.py) -----------
 
 def norm_number(number) -> str:
-    """'006/165' → '6'; '4/102' → '4'; '95b' → '95'. Sem dígito → ''."""
+    """'006/165' → '6'; '4/102' → '4'; '95b' → '95'; 'SV49' → 'sv49'; 'TG04/TG30' → 'tg4';
+    'H09' → 'h9'. O prefixo de letras FAZ PARTE do número (no PriceCharting:
+    charizard-gx-sv49, umbreon-h29, arceus-ar1 — sondagem 2026-09-03); zeros à
+    esquerda caem. Sem dígito → ''."""
     if number is None:
         return ""
-    head = str(number).strip().split("/", 1)[0]
-    digits = re.sub(r"\D", "", head)
-    return digits.lstrip("0") or ("0" if digits else "")
+    head = re.sub(r"[^a-z0-9]", "", str(number).strip().split("/", 1)[0].lower())
+    m = re.match(r"^([a-z]*)0*(\d+)", head)
+    return (m.group(1) + m.group(2)) if m else ""
 
 
 def _norm_token(t: str) -> str:
@@ -565,22 +611,71 @@ def _norm_token(t: str) -> str:
 
 def clean_card_name(card_name) -> str:
     """Nome TCGCSV → nome comparável: tira ' - 006/165', parênteses e 'Lv.NN'."""
-    s = str(card_name or "").split(" - ", 1)[0]
+    # " - 006/165" e também "-160/091" colado (tcgcsv real: "Mimikyu -160/091").
+    # O hífen do NOME ("Ho-Oh") não tem espaço antes, então sobrevive.
+    s = re.split(r"\s+-\s*", str(card_name or ""), maxsplit=1)[0]
     s = re.sub(r"\(.*?\)", "", s)
+    s = re.sub(r"\(.*$", "", s)  # parêntese sem fechar ("Primal Kyogre EX (Alpha")
     s = re.sub(r"(?i)\blv\.?\s*\d+\b", " ", s)
     return s.strip()
 
 
+# Grafias do PriceCharting (sondagem real 2026-09-03): "rayquaza-gold-star-107" para
+# "Rayquaza Star", "typhlosion-prime-110" para "Typhlosion", "infernape-lvx-108" para
+# "Infernape E4 Lv.X" — tokens opcionais dos DOIS lados; "mega-blastoise-ex" ==
+# "M Blastoise EX"; "lv-x" / "lvx" / "Lv.X" são o mesmo token.
+_OPTIONAL_TOKENS = {"gold", "prime", "e4"}
+_TOKEN_ALIASES = {"mega": "m"}
+
+
+def _canon_tokens(tokens) -> list[str]:
+    out: list[str] = []
+    for t in tokens:
+        t = _TOKEN_ALIASES.get(t, t)
+        if t == "x" and out and out[-1] == "lv":
+            out[-1] = "lvx"
+            continue
+        out.append(t)
+    return [t for t in out if t and t not in _OPTIONAL_TOKENS]
+
+
 def _name_tokens(card_name) -> list[str]:
-    name = clean_card_name(card_name).replace(".", "")
-    return [t for t in (_norm_token(x) for x in re.findall(r"[a-z0-9']+", name.lower())) if t]
+    # "." vira SEPARADOR: "Gengar Lv.X" → [gengar, lv, x] → [gengar, lvx].
+    name = clean_card_name(card_name).replace(".", " ")
+    return _canon_tokens(t for t in (_norm_token(x) for x in re.findall(r"[a-z0-9']+", name.lower())) if t)
+
+
+# Sets cujo nome do catálogo não bate com o console do PriceCharting nem por tokens:
+# o "Base Set" de cada série é arquivado no PC com o nome DA SÉRIE.
+PC_CONSOLE_ALIASES = {
+    "SM Base Set": "Sun & Moon",
+    "XY Base Set": "XY",
+    "SWSH01: Sword & Shield Base Set": "Sword & Shield",
+    "SV01: Scarlet & Violet Base Set": "Scarlet & Violet",
+}
+# Prefixo de série escrito com hífen ("SM - Unbroken Bonds", "XY - Evolutions") —
+# sem ':', então o _CODE_PREFIX não pegava.
+_SERIES_PREFIX = re.compile(r"^(?:SM|XY|SWSH|SV|BW|DP|HGSS)\s+-\s+", re.I)
+# Subconjuntos que o PriceCharting arquiva no console do set-PAI (sondagem 2026-09-03):
+# "Hidden Fates: Shiny Vault" → pokemon-hidden-fates, "… Trainer Gallery" →
+# pokemon-brilliant-stars, "Celebrations: Classic Collection" → pokemon-celebrations,
+# "Crown Zenith: Galarian Gallery" → pokemon-crown-zenith, "Radiant Collection" → o pai.
+_SUBSET_SUFFIX = re.compile(
+    r"(?::\s*(?:Shiny Vault|Galarian Gallery|Classic Collection|Radiant Collection)"
+    r"|\s+Trainer Gallery)\s*$", re.I)
+
+
+def pc_console_label(set_label) -> str:
+    """Nome de set do catálogo → nome do CONSOLE do PriceCharting: aliases dos
+    'Base Set' de série, prefixos/códigos fora, subconjunto → set-pai."""
+    raw = str(set_label or "").strip()
+    return _SUBSET_SUFFIX.sub("", clean_set_name(PC_CONSOLE_ALIASES.get(raw, raw))).strip()
 
 
 def clean_set_name(set_label) -> str:
     """'SV: Scarlet & Violet 151' → 'Scarlet & Violet 151'; 'EX Emerald (em)' → 'EX Emerald';
-    'XY - Evolutions' → 'Evolutions'; 'SM - Team Up' → 'Team Up'."""
-    s = _CODE_PREFIX.sub("", str(set_label or "").strip())
-    s = _ERA_DASH_PREFIX.sub("", s)
+    'SM - Unbroken Bonds' → 'Unbroken Bonds'."""
+    s = _SERIES_PREFIX.sub("", _CODE_PREFIX.sub("", str(set_label or "").strip()))
     return s.rsplit(" (", 1)[0].strip() if " (" in s else s
 
 
@@ -593,12 +688,19 @@ def slug_matches(path: str, card_name, number) -> bool:
         return False
     slug = parts[-1].lower()
     num = norm_number(number)
-    if not num or not re.search(rf"(?:^|-){re.escape(num)}$", slug):
+    raw_tokens = slug.split("-")
+    # último token do slug é o número, comparado CANONIZADO (tg04 == TG4, sv49 != 49)
+    if not num or len(raw_tokens) < 2 or norm_number(raw_tokens[-1]) != num:
         return False
-    slug_tokens = [_norm_token(t) for t in slug.split("-")]
-    slug_tokens = slug_tokens[:-1]  # drop o número final
+    # o "&" do PC ("mewtwo-&-mew-gx-242") não é token de nome
+    slug_tokens = _canon_tokens(t for t in (_norm_token(t) for t in raw_tokens[:-1])
+                                if re.search(r"[a-z0-9]", t))
     tokens = _name_tokens(card_name)
-    if not tokens or not slug_tokens or slug_tokens[0] != tokens[0]:
+    if not tokens or not slug_tokens:
+        return False
+    # 1º token igual ("shadowless-charizard" != "Charizard"), exceto Tag Team, em que
+    # o PC inverte a ordem ("psyduck-&-slowpoke-gx-217" para "Slowpoke & Psyduck GX")
+    if slug_tokens[0] != tokens[0] and "&" not in str(card_name):
         return False
     core = {t for t in slug_tokens if t and t not in _VARIANT_TOKENS}
     return core == set(tokens)
@@ -606,15 +708,26 @@ def slug_matches(path: str, card_name, number) -> bool:
 
 def console_matches(path: str, set_label) -> bool:
     """Console do path (/game/{console}/{carta}) == tokens do set (sem 'pokemon',
-    sem o prefixo 'EX'); bidirecional — 'pokemon-japanese-base-set' NÃO casa 'Base Set'."""
+    sem 'ex'/'vs'/'and'/'the'); bidirecional — 'pokemon-japanese-base-set' NÃO casa
+    'Base Set'."""
     parts = path.strip("/").split("/")
     if len(parts) < 3:
         return False
-    console_tokens = {t for t in (re.sub(r"[^a-z0-9]", "", x)
-                                  for x in parts[1].lower().split("-")) if t} - {"pokemon"}
-    set_tokens = {t for t in re.findall(r"[a-z0-9]+", clean_set_name(set_label).lower())
-                  if t != "ex"}
-    return bool(set_tokens) and console_tokens == set_tokens
+    noise = {"pokemon", "ex", "vs", "and", "the"}
+    console_list = [t for t in (re.sub(r"[^a-z0-9]", "", x)
+                                for x in parts[1].lower().split("-")) if t and t not in noise]
+    # aliases dos "Base Set" de série (SM Base Set → Sun & Moon) resolvidos aqui
+    set_list = [t for t in re.findall(r"[a-z0-9]+", pc_console_label(set_label).lower())
+                if t not in noise]
+    if not set_list:
+        return False
+    if set(console_list) == set(set_list):
+        return True
+    # Tolerância real (2026-09-03): o PC escreve "fire-red-&-leaf-green" e
+    # "team-magma-&-team-aqua" para "EX FireRed & LeafGreen" / "EX Team Magma vs
+    # Team Aqua" — comparar o texto COLADO (sem separadores) resolve os dois sem
+    # afrouxar idioma/edição ("japanese-base-set" e "base-set-2" seguem fora).
+    return "".join(console_list) == "".join(set_list)
 
 
 def choose_path(paths: list[str], card_name, number, set_label) -> str | None:
@@ -626,16 +739,34 @@ def choose_path(paths: list[str], card_name, number, set_label) -> str | None:
     return min(matches, key=lambda p: len(p.rsplit("/", 1)[-1]))
 
 
+# Prefixo de dono: "Team Aqua's", "Blaine's" e tambem os de DUAS palavras
+# ("Lt. Surge's", "Professor Oak's" — Gym Heroes/Challenge estao no catalogo).
+# So "'s": "Farfetch'd" nao e dono e nao e tocado.
+_OWNER_PREFIX = re.compile(r"^(?:\w[\w.]*\s+)?[\w.]+'s\s+", re.I)
+
+
 def _product_path(card_name, number, set_label, cache_dir: str | None = None) -> str | None:
     """Busca (nome+número+set) → ``choose_path`` (match exato) → path ``/game/...`` ou
     None. Rede/bloqueio → ``PcError``."""
-    set_name = clean_set_name(set_label)
+    set_name = pc_console_label(set_label)
     base_name = clean_card_name(card_name)
     num = norm_number(number)
-    query = " ".join(p for p in ("pokemon", set_name, base_name, num) if p)
+    head = str(number or "").strip().split("/", 1)[0].strip()
+    # número com letras vai CRU na busca ("SV49", "TG04", "H29": 1 resultado exato);
+    # só-dígito continua canonizado ("006/165" → "6", cache do dia intacto)
+    qnum = head if re.match(r"^[A-Za-z]", head) else num
+    query = " ".join(p for p in ("pokemon", set_name, base_name, qnum) if p)
     body = fetch_page(f"{BASE_URL}/search-products?q={urllib.parse.quote(query)}&type=prices",
                       cache_dir=cache_dir)
-    path = choose_path(search_card_paths(body), card_name, number, set_label)
+    paths = search_card_paths(body)
+    path = choose_path(paths, card_name, number, set_label)
+    if not path:
+        # O PC omite o dono em sets só de cartas "de alguém" ("kyogre-3" para "Team
+        # Aqua's Kyogre", EX Team Magma vs Team Aqua). Só como 2ª tentativa, e sempre
+        # no MESMO console e MESMO número — nunca troca de carta.
+        stripped = _OWNER_PREFIX.sub("", base_name)
+        if stripped != base_name:
+            path = choose_path(paths, stripped, number, set_label)
     if not path:
         log.info("PC: sem página que case '%s' #%s (%s).", base_name, num, set_name)
     return path
@@ -646,15 +777,10 @@ def _product_page(card_name, number, set_label, cache_dir: str | None = None) ->
     da página da carta), ou None quando nenhum resultado casa. Rede/bloqueio, ou página
     que carregou sem NENHUMA tabela de preço/vendas (layout mudou, bloqueio disfarçado)
     → ``PcError``: é erro de fonte, não "carta sem vendas"."""
-    set_name = clean_set_name(set_label)
-    base_name = clean_card_name(card_name)
-    num = norm_number(number)
-    query = " ".join(p for p in ("pokemon", set_name, base_name, num) if p)
-    body = fetch_page(f"{BASE_URL}/search-products?q={urllib.parse.quote(query)}&type=prices",
-                      cache_dir=cache_dir)
-    path = choose_path(search_card_paths(body), card_name, number, set_label)
+    # Uma resolução só (``_product_path``): antes esta função repetia a busca inteira,
+    # e toda melhoria de match ficava valendo só para o link, nunca para slab/LP.
+    path = _product_path(card_name, number, set_label, cache_dir=cache_dir)
     if not path:
-        log.info("PC: sem página que case '%s' #%s (%s).", base_name, num, set_name)
         return None
     url = BASE_URL + path
     page = fetch_page(url, cache_dir=cache_dir)

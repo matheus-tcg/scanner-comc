@@ -285,7 +285,7 @@ results/                 saídas (gitignored)
 
 - Código = **branch + PR**; nunca push direto na `main`.
 - Dados de scan, `.env`, caches e perfis de navegador não entram no repo.
-- Versão: **0.5.0** (`pyproject.toml` + `CHANGELOG.md`, 2026-11-16).
+- Versão: **0.5.1** (`pyproject.toml` + `CHANGELOG.md`, 2026-12-01).
 
 
 ## Autonomia do Claude (operador, 30/11/2026)

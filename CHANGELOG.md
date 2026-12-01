@@ -1,5 +1,69 @@
 # Changelog
 
+## 0.5.1 — 2026-12-01 — backport do resolvedor do PriceCharting (8 correções do scanner eBay)
+
+O `pc_sales.py` do scanner eBay é um port deste módulo (feito no commit `dd952ba`).
+Depois do port, oito bugs foram achados e corrigidos lá — todos verificados por
+sondagem real do `pricecharting.com` — e nunca tinham voltado para cá. Voltam agora,
+cada um com teste. Efeito prático: menos carta "sem página" no PriceCharting (referência
+de slab e link `[referência]`) e mediana mais limpa.
+
+**Comparabilidade das vendas (mediana de slab / LP):**
+
+- `BGS 10 Black Kyurem EX` (nota ANTES do nome) era lido como Black Label — o "black"
+  do NOME da carta ia para a cesta de etiqueta preta, ~5x mais cara. A regex só
+  protegia a ordem inversa.
+- `_ANY_GRADE_RE` não conhecia **GMA, HGA, AGS, KSA, RCG, CSG**: um título que citava
+  duas notas parecia citar só uma, e um slab dessas casas passava por carta solta em
+  `lp_sales`.
+- **Lote/bundle/playset/booster/selado/coleção/"escolha"/"set of"/x10** entravam nas
+  medianas e as puxavam para baixo (`_NOISE_SALE_RE`, em `comparable_sales` **e** em
+  `lp_sales`). `pack fresh` é condição, não produto: segue valendo.
+
+**Resolução da página da carta (nome + número + set):**
+
+- Slug percent-encoded: `team-rocket%27s-mewtwo-ex-231` nunca casava o apóstrofo do
+  nome — toda carta "de dono" de Destined Rivals ficava sem página.
+- `console_matches` tolera `vs`, `&` e palavras coladas: `team-magma-&-team-aqua` e
+  `fire-red-&-leaf-green`. Continua rejeitando idioma/edição diferentes
+  (`japanese-base-set` e `base-set-2` não casam `Base Set`).
+- `pc_console_label`: prefixo de série com hífen (`SM - Unbroken Bonds`) e os
+  **"Base Set" de série**, que o PC arquiva com o nome da SÉRIE (`SM Base Set` →
+  `pokemon-sun-&-moon`).
+- **O prefixo de letras faz parte do número**: `SV49`, `TG23`, `H29`, `AR1`, `SL10`
+  (o slug é `charizard-gx-sv49`). Antes virava `49` e casava a carta errada — Hidden
+  Fates tem Charizard GX #9 **e** #SV49. Subconjuntos (Shiny Vault, Trainer Gallery,
+  Classic Collection, Galarian Gallery, Radiant Collection) ficam no console do set-PAI.
+- **Grafias do PC**: `gold`/`prime`/`e4` opcionais, `mega` == `M`, `lv-x`/`lvx`/`Lv.X`
+  o mesmo token, Tag Team com ordem invertida (só quando o nome tem `&`), nome com
+  parêntese sem fechar e número colado no hífen (`Mimikyu -160/091`), e 2ª tentativa
+  sem o prefixo de dono (`kyogre-3` para `Team Aqua's Kyogre`) — sempre no MESMO
+  console e MESMO número.
+
+**Adaptação ao catálogo desta COMC** (o do eBay não tem esses sets): "Collection" é
+NOME DE SET em quatro sets daqui — Legendary Collection (2002), Generations e Legendary
+Treasures: Radiant Collection, Celebrations: Classic Collection. A regra de ruído
+importada cortava "collection" cru e deixava esses quatro sets sem referência nenhuma;
+agora "collection" só é ruído quando não vem depois de "legendary", "radiant" ou
+"classic". Lote de verdade ("collection lot of 50", "collection bundle") continua fora.
+
+**Dois achados do code review desta versão** (não existem no scanner eBay — vale portar
+para lá):
+
+- O lookahead que consertou o falso positivo do Black Label criou um falso negativo na
+  direção perigosa: uma Black Label de verdade escrita sem "Label" e sem hífen
+  ("Charizard BGS 10 Black Base Set 4/102") caía na cesta do **BGS 10 comum** e inflava
+  a mediana (reproduzido: [1500, 1400] virava [1500, 1400, 90000]). Como "BGS 10 Black
+  X" é genuinamente ambíguo — X tanto pode ser o nome da carta quanto o resto do título
+  de uma etiqueta preta — e essa função não recebe o nome da carta, o ambíguo agora não
+  entra em cesta **nenhuma**, mesma política do título que cita duas notas.
+- `_OWNER_PREFIX` só casava um token antes do "'s", então "Lt. Surge's Electabuzz"
+  (Gym Heroes/Challenge, ambos no catálogo) não ganhava a 2ª tentativa do fallback.
+
+Junto: `_product_page` repetia a busca inteira em vez de chamar `_product_path`, então
+toda melhoria de match valia só para o link e nunca para slab/LP. Agora é uma resolução só.
+
+384 testes (offline, fixtures reais).
 ## 0.5.0 — 2026-11-16 — modo grading (carta solta NM como candidata a graduar)
 
 Pedido do operador (2026-11-16): na COMC a melhor chance de ganho é achar carta solta

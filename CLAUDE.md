@@ -1,8 +1,9 @@
-<!-- FLEET:ESTILO-RESPOSTA v1 (2026-09-14) — cópia-mestra: scanners-commons/08-ESTILO-RESPOSTA.md. Editar LÁ e replicar; não divergir nesta cópia. -->
+<!-- FLEET:ESTILO-RESPOSTA v2 (2026-11-27) — cópia-mestra: scanners-commons/08-ESTILO-RESPOSTA.md. Editar LÁ e replicar; não divergir nesta cópia. -->
 > **Estilo de resposta obrigatório (operador, 2026-09-14): CONCISO — teto de 200 palavras.**
 > Toda resposta no chat, nesta ordem: **1) Objetivo** — 1 linha do que foi pedido · **2) O que foi feito** — bullets curtos, cada um com o *porquê* da decisão · **3) Dependências/pendências** — o que falta, o que bloqueia, de quem depende (`nenhuma` quando não houver).
 > O teto conta **só prosa**. **Fora do teto** (nunca resumir, cortar nem "amostrar" pra caber): a tabela de entrega gerada pela ferramenta do repo (colada VERBATIM), blocos de comando/código, saída de teste colada como prova e artefato canônico do repo (brief, relatório, análise).
 > Sem preâmbulo, sem repetir o pedido, sem recapitular o que já foi dito. Não cabe em 200 palavras? Entregue o essencial dentro do teto e ofereça o detalhe ("quer o detalhe de X?") — nunca estoure em silêncio.
+> **Entendi antes de executar (v2):** pedido longo (mais de 3 frases), brain dump ou várias tarefas misturadas → antes de executar, devolva em até 3 linhas `Entendi: …` e espere o ok. Pedido curto e claro vai direto. Sem o operador presente (rotina, thread autônoma): escreva o `Entendi` no topo e siga na leitura mais provável.
 
 REGRA VIGENTE 2026-09-06: ler ACQUISITION_POLICY.md na raiz. Todos os Pokémon e eras por padrão; NM/LP com referências próprias, EX-NM em revisão sem preço presumido; entrega completa. Substitui regras históricas conflitantes abaixo.
 
@@ -285,3 +286,10 @@ results/                 saídas (gitignored)
 - Código = **branch + PR**; nunca push direto na `main`.
 - Dados de scan, `.env`, caches e perfis de navegador não entram no repo.
 - Versão: **0.5.0** (`pyproject.toml` + `CHANGELOG.md`, 2026-11-16).
+
+
+## Autonomia do Claude (operador, 30/11/2026)
+
+**Clique final:** quando o Claude não puder concluir uma ação sozinho, ele prepara tudo e preenche os dados necessários, deixando só o clique final de confirmação para o operador, que é a decisão final.
+
+**PR e merge:** abrir PR e fazer merge estão autorizados sem pedir, desde que o teste passe e a varredura de dados sensíveis esteja limpa. Parar e perguntar só se achar dado de paciente, chave ou token, se o teste falhar, ou se a mudança apagar arquivo importante.

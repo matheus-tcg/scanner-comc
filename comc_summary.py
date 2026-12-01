@@ -32,11 +32,13 @@ from pathlib import Path
 from comc_scanner import groups
 from comc_scanner.models import STATUS_OK
 from comc_scanner.ranking import sort_rows
-from comc_scanner.reporter import TRUST_CONFIDENCE, classify_row, funnel_lines, render_rows_table
+from comc_scanner.grading_mode import classify_grading_row, plan_for
+from comc_scanner.reporter import (EXTREME_DISCOUNT_PERCENT, TRUST_CONFIDENCE, classify_row,
+                                   funnel_lines, render_grading_table, render_rows_table)
 
 CLEAN_TITLE = "## 🟢 Oportunidades OK (match confiável + preço de referência real)"
 REVIEW_TITLE = ("## ⚠️ MATCH_REVIEW — validar manualmente (confiança baixa, preço mid/low, "
-                "vendas<3 ou coluna÷vendas)")
+                "vendas<3, coluna÷vendas, TCG÷vendas-raw ou desconto extremo)")
 EMPTY_BUCKET = "_(nenhuma linha neste balde)_"
 
 
@@ -50,25 +52,34 @@ def _trust(payload: dict) -> float:
         return TRUST_CONFIDENCE
 
 
+def _extreme(payload: dict) -> int:
+    """Teto de desconto "bom demais" DO RUN (gravado no JSON); JSON antigo → default."""
+    try:
+        return int(payload.get("extreme_discount_percent", EXTREME_DISCOUNT_PERCENT))
+    except (TypeError, ValueError):
+        return EXTREME_DISCOUNT_PERCENT
+
+
 def split_buckets(payload: dict) -> tuple[list[dict], list[dict], int]:
     """(ok, review, n_low_confidence): OK = status OK pela mesma regra do reporter
     (com o `trust_confidence` do run); todo o resto (MATCH_REVIEW + balde
     low_confidence) vai para revisão — nunca é dropado. Ambos na ordem do ranking."""
-    trust = _trust(payload)
+    trust, extreme = _trust(payload), _extreme(payload)
     deals = list(payload.get("deals") or [])
     low_conf = list(payload.get("low_confidence") or [])
     ok: list[dict] = []
     review: list[dict] = []
     for row in deals:
-        status, _ = classify_row(row, trust=trust)
+        status, _ = classify_row(row, trust=trust, extreme_pct=extreme)
         (ok if status == STATUS_OK else review).append(row)
     review.extend(low_conf)
     return sort_rows(ok), sort_rows(review), len(low_conf)
 
 
-def _section(title: str, rows: list[dict], trust: float) -> list[str]:
+def _section(title: str, rows: list[dict], trust: float,
+             extreme: int = EXTREME_DISCOUNT_PERCENT) -> list[str]:
     lines = [title, ""]
-    lines.append(render_rows_table(rows, trust) if rows else EMPTY_BUCKET)
+    lines.append(render_rows_table(rows, trust, extreme) if rows else EMPTY_BUCKET)
     lines.append("")
     return lines
 
@@ -139,7 +150,8 @@ def sensitivity_counts(ok: list[dict], review: list[dict], thresholds: list[int]
 
 
 def sensitivity_sections(ok: list[dict], review: list[dict], thresholds: list[int],
-                         trust: float) -> list[str]:
+                         trust: float,
+                         extreme: int = EXTREME_DISCOUNT_PERCENT) -> list[str]:
     """Seções do modo diagnóstico: faixa operacional em 2 baldes (OK / MATCH_REVIEW) e
     cada faixa diagnóstica com TODAS as suas linhas (OK e MATCH_REVIEW juntas, status
     na coluna), sempre via `render_rows_table` — nunca tabela à mão."""
@@ -147,22 +159,122 @@ def sensitivity_sections(ok: list[dict], review: list[dict], thresholds: list[in
     for lo, hi in sensitivity_bands(thresholds):
         if hi is None:
             lines += _section(f"## 🟢 ≥{lo}% — candidato comercial (sujeito às demais validações)",
-                              [r for r in ok if _in_band(r, lo, hi)], trust)
+                              [r for r in ok if _in_band(r, lo, hi)], trust, extreme)
             lines += _section(f"## ⚠️ ≥{lo}% — MATCH_REVIEW",
-                              [r for r in review if _in_band(r, lo, hi)], trust)
+                              [r for r in review if _in_band(r, lo, hi)], trust, extreme)
         else:
             rows = sort_rows([r for r in ok + review if _in_band(r, lo, hi)])
             lines += _section(f"## 🔬 Diagnóstico {lo}–{_pct_br(hi - 0.01)}% — NÃO é oportunidade",
-                              rows, trust)
+                              rows, trust, extreme)
     return lines
+
+
+# ── modo grading (2026-11-16) ──────────────────────────────────────────────────
+
+GRADING_OK_TITLE = ("## 🟢 Candidatas OK (carta identificada, nota máxima com ≥3 vendas, "
+                    "censo utilizável, valor esperado ≥ 0)")
+GRADING_REVIEW_TITLE = ("## ⚠️ REVISAR — validar manualmente (confiança baixa, valor cru "
+                        "mid/low, vendas<3, censo ausente/fino/aproximado, VE<0 ou "
+                        "retorno extremo)")
+
+
+def is_grading_payload(payload: dict) -> bool:
+    return str(payload.get("mode") or "") == "grading"
+
+
+def split_grading_buckets(payload: dict) -> tuple[list[dict], list[dict], int]:
+    """(ok, revisar, n_low_confidence) do modo grading, pela mesma regra do scan
+    (`classify_grading_row` com o `trust_confidence` do run). Nada é dropado."""
+    trust = _trust(payload)
+    low_conf = list(payload.get("low_confidence") or [])
+    ok: list[dict] = []
+    review: list[dict] = []
+    for row in list(payload.get("deals") or []):
+        status, _ = classify_grading_row(row, trust=trust)
+        (ok if status == STATUS_OK else review).append(row)
+    review.extend(low_conf)
+    return sort_rows(ok), sort_rows(review), len(low_conf)
+
+
+def _grading_section(title: str, rows: list[dict], trust: float) -> list[str]:
+    return [title, "", render_grading_table(rows, trust) if rows else EMPTY_BUCKET, ""]
+
+
+def build_grading_markdown(payload: dict, group: int | None = None) -> str:
+    """Entrega do modo grading: cabeçalho (rota, custo, teto, funil), dois baldes na
+    ordem do ranking e o rodapé com as hipóteses da conta. Sem recomendação de compra."""
+    ok, review, n_low = split_grading_buckets(payload)
+    trust = _trust(payload)
+    scope = payload.get("scope") or "?"
+    grupo = f"grupo {group}" if group else f"escopo {scope}"
+    grader = str(payload.get("grading_grader") or "PSA")
+    plan = plan_for(grader)
+    cost = payload.get("grading_cost_usd")
+    cap = payload.get("max_comc_price")
+    floor = payload.get("min_comc_price")
+    header = [
+        "# COMC → graduar: cartas soltas NM candidatas a grading — entrega do scan",
+        "",
+        f"- Snapshot: {payload.get('generated_utc', '?')} (UTC) · {grupo}",
+        f"- OK: {len(ok)} · REVISAR: {len(review)} (sendo {n_low} do balde low-confidence)",
+        f"- Rota: {plan.top.label} (2ª nota: {plan.second.label}) · custo de graduar: "
+        f"US${cost} por carta · teto COMC: US${cap if cap else 'sem teto'} · piso: "
+        f"US${floor if floor else 'sem piso'} · condição: NM · idiomas: "
+        f"{', '.join(payload.get('languages') or ['en'])} · Pokémon: "
+        f"{'lista icônica' if payload.get('iconic_only') else 'todos'}",
+    ]
+    funnel = payload.get("funnel") or {}
+    if funnel:
+        header.append("- Funil: " + " · ".join(funnel_lines(funnel)))
+    warning = _top_n_warning(payload)
+    if warning:
+        header.append(warning)
+    header.append("")
+    body = (_grading_section(GRADING_OK_TITLE, ok, trust)
+            + _grading_section(GRADING_REVIEW_TITLE, review, trust))
+    coverage = payload.get("coverage") or {}
+    for cov_scope, info in coverage.items():
+        missing = info.get("without_validated_path") or []
+        if missing:
+            body.extend([f"Cobertura {cov_scope}: {len(missing)} sets sem caminho COMC validado: "
+                         + ", ".join(missing), ""])
+    footer = [
+        "_Como ler: **Custo$** = preço COMC + custo de graduar. **Nota máx$** e **2ª nota$** = "
+        "mediana de vendas concluídas da mesma carta, variante, certificadora e nota "
+        "(PriceCharting; `Ref` mostra quantas vendas e de quando). **Crua$** = referência da "
+        "carta solta NM (TCGplayer market). **Taxa nota máx%** = notas máximas ÷ total "
+        "graduado da carta no censo. **Empate%** = chance mínima de nota máxima para a conta "
+        "fechar. **Retorno esperado%** = valor esperado ÷ custo, onde valor esperado = taxa da "
+        "nota máxima × Nota máx$ + taxa da 2ª nota × 2ª nota$ + resto × Crua$ − Custo$. "
+        "**Pontos** (0–100) = Pokémon 25 + escassez 25 + procura 25 + economia 25; ordena a "
+        "tabela (pontos → retorno esperado → spread da nota máxima)._",
+        "",
+        "_Limites: a taxa do censo é HISTÓRICA — quem gradua escolhe as melhores cópias, então "
+        "ela não é a chance desta cópia; confira frente e verso no link da oferta. O censo vem "
+        "do PriceCharting, é mensal e pode atrasar em set recente. No valor esperado, nota "
+        "abaixo da 2ª vale o valor cru, e 2ª nota sem ≥3 vendas também (`2ª-nota-sem-ref`). "
+        "`Vendas/mês` com `≥` é piso (amostra de 180 dias; a página lista só ~30 vendas por "
+        "nota). Valores brutos: sem taxa de venda, frete ou imposto além do custo de graduar. "
+        "A pontuação é régua de ordenação, não previsão. `retorno-extremo` = retorno esperado "
+        "bom demais (≥300%): conferir as vendas da nota máxima antes de confiar. "
+        "`baixa-liquidez(365d)` é nota, não muda o status. O scanner reporta dados; não é "
+        "recomendação de compra._",
+        "",
+    ]
+    return "\n".join(header + body + footer)
 
 
 def build_markdown(payload: dict, group: int | None = None,
                    sensitivity: list[int] | None = None) -> str:
+    if is_grading_payload(payload):
+        return build_grading_markdown(payload, group=group)
     ok, review, n_low = split_buckets(payload)
     scope = payload.get("scope") or payload.get("era", "?")
     grupo = f"grupo {group}" if group else f"escopo {scope}"
     graded = payload.get("graded_allow") or []
+    languages = payload.get("languages") or ["en"]
+    conditions = payload.get("raw_conditions") or ["nm", "lp", "ex-nm"]
+    conditions = [c for c in ("nm", "lp", "ex-nm") if c in conditions]
     min_discount = payload.get("min_discount_percent", "?")
     header = [
         "# COMC → referência (TCGplayer raw · PriceCharting slabs/LP) — entrega do scan",
@@ -171,8 +283,8 @@ def build_markdown(payload: dict, group: int | None = None,
         f"- OK: {len(ok)} · MATCH_REVIEW: {len(review)} (sendo {n_low} do balde low-confidence)"
         + (" — todas as faixas; contagem por limiar abaixo" if sensitivity else ""),
         f"- Desconto mínimo: {min_discount}% · piso US$"
-        f"{payload.get('min_comc_price', '?')} · raw NM (WotC ≤2003: NM/EX-NM; LP só com "
-        f"referência LP) · só inglês · "
+        f"{payload.get('min_comc_price', '?')} · condições: {', '.join(c.upper() for c in conditions)}; "
+        f"EX-NM sem preço presumido; LP só com referência LP · idiomas: {', '.join(languages)} · "
         f"Pokémon: {'lista icônica' if payload.get('iconic_only', True) else 'todos'}",
         f"- Slabs aceitos: {', '.join(graded) if graded else '—'}",
     ]
@@ -182,7 +294,7 @@ def build_markdown(payload: dict, group: int | None = None,
     warning = _top_n_warning(payload)
     if warning:
         header.append(warning)
-    trust = _trust(payload)
+    trust, extreme = _trust(payload), _extreme(payload)
     if sensitivity:
         operational = max(sensitivity)
         header.append(f"- Modo diagnóstico: scan com desconto mínimo {min_discount}% · "
@@ -199,15 +311,29 @@ def build_markdown(payload: dict, group: int | None = None,
         header.append("")
         header.extend(sensitivity_counts(ok, review, sensitivity))
         header.append("")
-        body = sensitivity_sections(ok, review, sensitivity, trust)
+        body = sensitivity_sections(ok, review, sensitivity, trust, extreme)
     else:
         header.append("")
-        body = _section(CLEAN_TITLE, ok, trust) + _section(REVIEW_TITLE, review, trust)
+        body = (_section(CLEAN_TITLE, ok, trust, extreme)
+                + _section(REVIEW_TITLE, review, trust, extreme))
+    unpriced = payload.get("unpriced_review") or []
+    if unpriced:
+        body += _section("## 🔎 Revisão sem referência — não são oportunidades aprovadas", unpriced, trust, extreme)
+    coverage = payload.get("coverage") or {}
+    for scope, info in coverage.items():
+        missing = info.get("without_validated_path") or []
+        if missing:
+            body.extend([f"Cobertura {scope}: {len(missing)} sets sem caminho COMC validado: " + ", ".join(missing), ""])
     footer = [
+        "_OK valida a correspondência e a referência de preço; aquisição continua pendente de fotos, condição física, vendedor e custos. População não é verificada automaticamente. Valores são brutos._",
+        "",
         f"_MATCH_REVIEW = confiança de match < {trust:.2f}, preço de referência "
         "mid/low (fallback do TCGplayer, não é venda real), `vendas<3` (mediana com só "
         "1–2 vendas comparáveis) ou `coluna÷vendas` (coluna informativa do PriceCharting "
-        ">30% longe da mediana de vendas) — conferir manualmente antes de qualquer "
+        ">30% longe da mediana de vendas), `TCG÷vendas-raw` (raw NM: TCGplayer market >40% "
+        "longe da mediana de vendas de carta solta no PriceCharting — só plausibilidade, o "
+        "preço não muda) ou `desconto-extremo` (desconto ≥ teto do run: bom demais, "
+        "revisar) — conferir manualmente antes de qualquer "
         "decisão. `baixa-liquidez(365d)` é nota, não muda o status: ≥3 vendas só em 365 "
         "dias (não em 180). "
         "`PC vendas <nota|LP> (n=…, mês..mês)` = mediana de ≥3 vendas concluídas da mesma "

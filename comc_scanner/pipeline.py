@@ -5,7 +5,8 @@ Fluxo por set (catálogo ``comc_set_slugs.json``, agrupado em ``groups.py``):
     COMC set-path browse (2 passadas: cartas soltas ``aUngraded`` + slabs ``aGraded``)
     → funil ``process_listing`` (tipo/condição NM/idioma EN/piso US$/Pokémon icônico)
     → ``matcher.match`` (identifica a carta no TCGplayer; confiança 0-1)
-    → referência: raw NM/EX-NM = TCGplayer market (tcgcsv/TCGdex); raw LP = mediana de
+    → referência: raw NM = TCGplayer market (tcgcsv/TCGdex; EX-NM vai para revisão sem
+      preço); raw LP = mediana de
       vendas LP (PriceCharting, ≥3, nunca vs NM); slab = mediana de vendas concluídas da
       MESMA certificadora+nota+variante (PriceCharting; coluna/nota vizinha nunca é referência)
     → desconto ≥ ``MIN_DISCOUNT_PERCENT`` → status OK / MATCH_REVIEW
@@ -27,13 +28,16 @@ from pathlib import Path
 from .comc_scraper import ComcAccessError, ComcBlockedError, ComcScraper
 from .config import Settings
 from .grading import Grade
+from .grading_mode import build_case, classify_grading_row, effective_cost, plan_for
 from .iconic import match_iconic
+from .languages import detect_language, language_label
 from .margin import gross_margin
 from .matcher import match
 from .models import Deal
 from .normalize import normalize_set, set_aliases
-from .pricecharting_client import (PcError, graded_reference, product_page_url,
-                                   raw_condition_reference, variant_tokens)
+from .pricecharting_client import (PcError, graded_reference, grading_snapshot, product_page_url,
+                                   raw_condition_reference, raw_plausibility,
+                                   variant_tokens)
 from .ranking import sort_key
 from .reporter import Reporter, classify_row
 from .segments import TcgSet, select_sets
@@ -93,7 +97,7 @@ class BestDeals:
         return self._ranked(list(self.best.values()))
 
     def low_conf(self) -> list[Deal]:
-        return self._ranked(list(self.low.values()))[: self.top_n]
+        return self._ranked(list(self.low.values()))[: self.top_n or None]
 
 
 def _grade_from_key(key: str | None) -> Grade | None:
@@ -334,18 +338,20 @@ class Scanner:
 
     # --- filtros do funil --------------------------------------------------
     def _condition_ok(self, listing, era: str = "") -> bool:
-        """Condição por igualdade contra a allowlist DA ERA: moderno só "nm";
-        vintage "nm" ou "ex-nm" (a COMC gradua o raw WotC como EX-NM). Vazia/
-        desconhecida → fora (nunca comparar com o preço NM)."""
+        """Condição por igualdade: só "nm" (em todas as eras, política 2026-09-06 — EX-NM
+        vai para a revisão sem preço presumido, mesmo que um .env antigo a liste).
+        Vazia/desconhecida → fora (nunca comparar com o preço NM)."""
         cond = (listing.condition or "").strip().lower()
         allow = (self.settings.comc_condition_allow_vintage if era == "vintage"
                  else self.settings.comc_condition_allow)
-        return cond in allow
+        return cond == "nm" and cond in allow
 
     def _variant_ok(self, listing) -> bool:
-        """English-only: drop foreign-language sub-printings (Japanese/Korean/...)."""
-        blob = f"{listing.set_hint or ''} {listing.raw_name or ''}".lower()
-        return not any(v in blob for v in self.settings.comc_exclude_variants)
+        """Keep only explicitly selected languages; unmarked COMC listings are EN."""
+        language = listing.language or detect_language(
+            listing.set_hint or "", listing.raw_name or "", listing.description or "", listing.url or "")
+        listing.language = language
+        return language in self.settings.languages
 
     def _price_ok(self, listing) -> bool:
         floor = self.settings.min_comc_price
@@ -444,6 +450,73 @@ class Scanner:
             self._apply_sales_ref(deal, ref, "pricecharting-sales-lp")
         return outcome
 
+    def _raw_plausibility(self, deal: Deal, st: FunnelStats) -> None:
+        """Teste de plausibilidade da referência raw NM (operador, 2026-09-06): mediana
+        de ≥3 vendas de carta SOLTA da mesma carta/variante no PriceCharting, guardada
+        SÓ como sinal (`raw_sales_*`); `classify_row` manda para MATCH_REVIEW quando o
+        TCGplayer market diverge >40% dela. O preço NUNCA é trocado. Só roda quando a
+        página da carta já foi resolvida para o link (mesma busca; +1 request cacheado).
+        Falha da fonte é contada e ignorada — nunca derruba slabs/LP nem o run."""
+        try:
+            ref = raw_plausibility(deal.product.name, deal.product.number, deal.product.set_name,
+                                   cache_dir=self.settings.pc_cache_dir,
+                                   variants=self._listing_variants(deal.listing))
+        except PcError as exc:
+            st.bump("raw_plausibility_error")
+            log.warning("PriceCharting (plausibilidade raw) falhou: %s", exc)
+            return
+        if ref is None:
+            st.bump("raw_plausibility_missing")
+            return
+        deal.raw_sales_median, deal.raw_sales_n, deal.raw_sales_label = ref.price, ref.n_sales, ref.label
+        st.bump("raw_plausibility_ok")
+
+    def _process_grading(self, deal: Deal, st: FunnelStats) -> Deal | None:
+        """Modo grading (operador, 2026-11-16): a listagem solta NM já identificada vira
+        uma CONTA de graduação em vez de passar pelo crivo de desconto.
+
+        Uma consulta ao PriceCharting por carta (página da variante EXATA da listagem):
+        referência da nota máxima e da 2ª nota (mediana de vendas da mesma
+        certificadora+nota+variante), censo de população e volume. Saídas contadas no
+        funil: fonte falhou (`grading_pc_error`), sem página da variante
+        (`grading_no_page`), nota máxima sem venda comparável
+        (`grading_no_top_reference`) e nota máxima que não paga o custo total
+        (`grading_top_below_cost`). O que sobra entra na tabela com status OK ou
+        MATCH_REVIEW — nada é aprovado para compra; a decisão é do operador."""
+        s = self.settings
+        plan = plan_for(s.grading_grader)
+        outcome, snap = self._pc_guarded(
+            grading_snapshot, deal.product.name, deal.product.number, deal.product.set_name,
+            (plan.top, plan.second), cache_dir=s.pc_cache_dir,
+            variants=self._listing_variants(deal.listing))
+        if outcome == "pc_error":
+            st.bump("grading_pc_error")
+            return None
+        if outcome != "ok":
+            st.bump("grading_no_page")
+            return None
+        case = build_case(plan, snap, comc_price=deal.listing.price,
+                          raw_value=deal.tcg_reference,
+                          grading_cost=effective_cost(plan, s.grading_cost_usd),
+                          pokemon_rank=deal.pokemon_rank, copies=deal.listing.quantity)
+        if case is None:
+            st.bump("grading_no_top_reference")
+            return None
+        if case.spread_top <= 0:
+            st.bump("grading_top_below_cost")
+            return None
+        deal.grading = case
+        deal.ref_url = snap.url
+        status, reasons = classify_grading_row(deal.as_row(), trust=s.trust_confidence)
+        deal.status, deal.review_reasons = status, tuple(reasons)
+        if deal.match_confidence < s.min_match_confidence:
+            st.bump("low_confidence")
+        elif status == "OK":
+            st.bump("ok")
+        else:
+            st.bump("review")
+        return deal
+
     def _is_lp(self, listing) -> bool:
         return self.settings.lp_with_reference and \
             (listing.condition or "").strip().lower() == "lp"
@@ -456,14 +529,21 @@ class Scanner:
         st = stats if stats is not None else self.stats
         st.bump("seen")
         lp_candidate = False
+        raw_condition = (listing.condition or "").strip().lower()
+        condition_review = kind == KIND_RAW and not listing.graded and raw_condition == "ex-nm"
         if kind == KIND_RAW:
             if listing.graded:
                 st.bump("skip_graded_in_raw")
                 return None
+            if raw_condition not in s.raw_conditions:
+                st.bump("skip_condition")
+                return None
             if not self._condition_ok(listing, era):
                 # LP só segue no funil para buscar a SUA referência (vendas LP); nunca
                 # é comparada com o preço NM.
-                if self._is_lp(listing):
+                if condition_review:
+                    pass  # sem preço NM/LP: vai para revisão após os filtros básicos
+                elif self._is_lp(listing):
                     lp_candidate = True
                 else:
                     st.bump("skip_condition")
@@ -491,9 +571,25 @@ class Scanner:
         if s.iconic_only and hit is None:
             st.bump("skip_not_iconic")
             return None
+        if condition_review:
+            st.bump("condition_review")
+            self.reporter.add_unpriced(listing, "EX-NM: condição exige revisão; sem referência equivalente")
+            return None
+        if listing.language != "en":
+            # TCGCSV/TCGplayer in this repository is an English reference. Returning a
+            # margin here would silently compare different language markets. Preserve
+            # the selected listing in discovery output until a same-language sold-comps
+            # adapter is available.
+            st.bump("foreign_discovery")
+            self.reporter.add_unpriced(
+                listing,
+                f"{language_label(listing.language)}: descoberta sem referência do mesmo idioma",
+            )
+            return None
         deal = match(listing, index, s, context_set_key=ctx)
         if deal is None:
             st.bump("match_failed")
+            self.reporter.add_unpriced(listing, "carta/variante sem identificação segura no catálogo")
             return None
         if not self._chase_ok(deal.product):
             st.bump("skip_rarity")
@@ -504,9 +600,12 @@ class Scanner:
             return None
         if hit is not None:
             deal.pokemon, deal.pokemon_rank = hit.name, hit.rank
+        if s.grading_mode:
+            return self._process_grading(deal, st)
         if kind == KIND_SLAB:
             outcome = self._slab_reference(deal)
             if outcome != "ok":
+                self.reporter.add_unpriced(listing, "slab: " + outcome)
                 st.bump({"no_reference": "slab_no_reference", "pc_error": "slab_pc_error",
                          "malformed": "slab_grade_malformed"}[outcome])
                 return None
@@ -520,6 +619,7 @@ class Scanner:
                 return None
             outcome = self._lp_reference(deal)
             if outcome != "ok":
+                self.reporter.add_unpriced(listing, "LP: " + outcome)
                 st.bump({"no_reference": "lp_no_reference", "pc_error": "lp_pc_error"}[outcome])
                 return None
         if deal.margin < s.min_gross_margin:
@@ -552,7 +652,10 @@ class Scanner:
                         deal.ref_url = url
                     else:
                         st.bump("pc_link_missing")
-        status, reasons = classify_row(deal.as_row(), trust=s.trust_confidence)
+            if url and s.raw_plausibility:
+                self._raw_plausibility(deal, st)
+        status, reasons = classify_row(deal.as_row(), trust=s.trust_confidence,
+                                       extreme_pct=s.extreme_discount_percent)
         deal.status, deal.review_reasons = status, tuple(reasons)
         if deal.match_confidence < s.min_match_confidence:
             st.bump("low_confidence")
@@ -581,6 +684,11 @@ class Scanner:
             ts = by_norm.get(normalize_set(tcg_name)) or amap.get(normalize_set(tcg_name))
             if ts is not None:
                 targets.append((ts, str(info.get("year", "")), info["slug"]))
+        selected = {t[0].group_id for t in targets}
+        missing = [ts.name for ts in all_sets if ts.group_id not in selected]
+        self.reporter.coverage[era] = {"selected_sets": [t[0].name for t in targets], "without_validated_path": missing}
+        if missing:
+            log.warning("Cobertura parcial do catálogo: %d sets sem caminho COMC validado.", len(missing))
         return targets
 
     def run_scan(self, era: str, label: str, best: BestDeals | None = None) -> BestDeals:
@@ -597,13 +705,16 @@ class Scanner:
         index = TcgIndex()
         self._ensure_index([t[0] for t in targets], index)
         gate, thr = s.min_match_confidence, s.min_gross_margin
+        if s.grading_mode:
+            thr = float("-inf")  # sem crivo de desconto: quem decide é a conta da graduação
         deadline = (time.monotonic() + s.max_run_seconds) if s.max_run_seconds else None
         next_flush = time.time() + s.scan_interval_s
         passes = ([(KIND_RAW, False)] if s.scan_raw else []) + \
                  ([(KIND_SLAB, True)] if s.scan_slabs else [])
-        log.info("Scan '%s': %d sets (era %s), passadas: %s, desconto mín. %d%%, "
-                 "Pokémon icônicos: %s.", label, len(targets), era,
-                 "+".join(k for k, _ in passes), s.min_discount_percent,
+        log.info("Scan '%s': %d sets (era %s), passadas: %s, idiomas: %s, "
+                 "desconto mín. %d%%, Pokémon icônicos: %s.", label, len(targets), era,
+                 "+".join(k for k, _ in passes), ",".join(sorted(s.languages)),
+                 s.min_discount_percent,
                  "só lista" if s.iconic_only else "todos")
         consecutive_blocked = 0
         try:
@@ -613,7 +724,7 @@ class Scanner:
                     era_path = f"{year}/{slug}" if year else slug
                     set_yielded = False
                     for kind, graded in passes:
-                        english_seen = 0  # listagens em inglês vistas nesta passada
+                        english_seen = 0  # nome legado: listagens nos idiomas selecionados
                         try:
                             for _page, listings in scraper.iter_listings(
                                 search_term=None, era_path=era_path,
@@ -637,13 +748,12 @@ class Scanner:
                                     self.reporter.flush(best.qualifying(), label,
                                                         best.low_conf(), stats=self.stats)
                                     next_flush += s.scan_interval_s
-                                # `--max-english`: o corte conta só listagens INGLESAS
-                                # válidas (as japonesas descartadas não contam) — sem a
-                                # flag, varre até a última página.
+                                # `--max-selected` (alias legado `--max-english`) conta
+                                # apenas listagens nos idiomas escolhidos.
                                 if s.max_english_per_set and english_seen >= s.max_english_per_set:
                                     self.stats.bump("sets_capped_max_english")
-                                    log.info("Set '%s' (%s): %d listagens inglesas — teto "
-                                             "--max-english atingido.", ts.name, kind, english_seen)
+                                    log.info("Set '%s' (%s): %d listagens nos idiomas selecionados — teto "
+                                             "--max-selected atingido.", ts.name, kind, english_seen)
                                     break
                                 if self._stop or (deadline and time.monotonic() >= deadline):
                                     log.info("Budget/stop hit at set '%s' (%s).", ts.name, kind)

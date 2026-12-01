@@ -1,3 +1,7 @@
+REGRA VIGENTE 2026-09-06: ler ACQUISITION_POLICY.md na raiz. Todos os Pokémon e eras por padrão; NM/LP com referências próprias, EX-NM em revisão sem preço presumido; entrega completa. Substitui regras históricas conflitantes abaixo.
+
+> **Regra vigente de entrega:** [DELIVERY_CHAT.md](DELIVERY_CHAT.md). Resultados somente no chat, referência clicável e coleta nova por solicitação; substitui orientações antigas de entrega via GitHub ou preços reutilizados.
+
 # price-compare
 
 A small Python tool that compares listing prices between a public storefront and
@@ -17,13 +21,49 @@ cp .env.example .env          # all variables optional; defaults shown in the fi
 ## Usage
 
 ```bash
-python -m comc_scanner list-groups            # the 4 canonical scan groups (no network)
+python -m comc_scanner list-groups            # the 12 canonical scan groups (no network)
 python -m comc_scanner scan --group 1         # one group: loose NM + slabs, 20% min discount
 python -m comc_scanner scan --group all       # all 12 groups in sequence (1999-2023)
 python -m comc_scanner scan --group all --min-price 5 --min-discount 10   # diagnostic run (floor $5, 10%)
 python comc_summary.py results/comc_deals_grupo1_latest.json -o results/comc-grupo1-<date>.md --group 1 --sensitivity 10,15,20
 python -m comc_scanner scan --sets "Base Set" --era vintage --raw-only --min-discount 25
+python -m comc_scanner scan --sets "SV: Scarlet & Violet 151" --languages ja --slabs-only --grades "PSA 10,TAG 10"
+python -m comc_scanner scan --group 9 --languages en --conditions "NM,LP" --grades "PSA 9,PSA 10,BGS 9.5"
+python -m comc_scanner scan --group 9 --grading                 # loose NM cards as grading candidates
+python -m comc_scanner scan --group 11 --grading --grader CGC --grading-cost 12
 ```
+
+`--grading` replaces the discount gate with a grading calculation per loose NM card
+(no price floor, US$100 ceiling by default): total cost (listing + grading fee) against
+the sold-comps median of the top grade for the exact print variant, the historical
+top-grade rate from the population census, and a 0–100 ordering score. It reports data;
+it is not a purchase recommendation. Details in [`CLAUDE.md`](CLAUDE.md).
+
+### Filtros personalizados
+
+- `--sets` usa igualdade exata de nome/abreviação; nunca substring.
+- `--languages` aceita `en,ja,ko,zh,de,es,fr,it,pt,th,id` (também nomes como
+  `english,japanese,chinese`). O padrão permanece `en`.
+- `--conditions` escolhe `NM`, `LP` e/ou `EX-NM`. LP só recebe preço com vendas LP
+  comparáveis; EX-NM permanece revisão sem preço presumido.
+- `--grades` escolhe certificadora+nota exatas. TAG compara com TAG, BGS com BGS,
+  CGC com CGC, PSA com PSA e SGC com SGC.
+  Para CGC 10, especifique `CGC 10 GEM` ou `CGC 10 PRISTINE`; para BGS Black Label,
+  use `BGS 10 BLACK`. Notas ambíguas/inválidas são rejeitadas antes do scan.
+- `--max-selected` limita por set a quantidade vista nos idiomas escolhidos
+  (`--max-english` continua como alias legado).
+
+Por segurança, o preço TCGplayer deste projeto é referência apenas para inglês.
+Listagens selecionadas em japonês, chinês, coreano ou outro idioma são preservadas na
+seção de descoberta sem preço até existir uma fonte de vendas concluídas do mesmo
+idioma. O scanner nunca calcula margem cruzando idiomas.
+Marcadores de idioma também são reconhecidos nas URLs COMC. Configurações inválidas
+em `COMC_LANGUAGES` ou `RAW_CONDITIONS` interrompem a execução com erro explícito.
+
+Além dos filtros, duas guardas conservadoras apenas mudam o status para
+`MATCH_REVIEW`: divergência superior a 40% entre o TCGplayer market e a mediana de
+vendas raw do PriceCharting (`RAW_PLAUSIBILITY=true`) e desconto de pelo menos 60%
+(`EXTREME_DISCOUNT_PERCENT=60`). Nenhuma delas substitui o preço de referência.
 
 Every run starts from scratch and uses only today's data (no resume cursor; the
 reference snapshot is re-downloaded; the per-card cache is dated). Run

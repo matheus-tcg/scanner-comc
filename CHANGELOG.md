@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.4 — 2026-09-04 — backport do resolvedor do PriceCharting (8 correções do scanner eBay)
+## 0.5.1 — 2026-12-01 — backport do resolvedor do PriceCharting (8 correções do scanner eBay)
 
 O `pc_sales.py` do scanner eBay é um port deste módulo (feito no commit `dd952ba`).
 Depois do port, oito bugs foram achados e corrigidos lá — todos verificados por
@@ -63,7 +63,71 @@ para lá):
 Junto: `_product_page` repetia a busca inteira em vez de chamar `_product_path`, então
 toda melhoria de match valia só para o link e nunca para slab/LP. Agora é uma resolução só.
 
-284 testes (offline, fixtures reais).
+384 testes (offline, fixtures reais).
+## 0.5.0 — 2026-11-16 — modo grading (carta solta NM como candidata a graduar)
+
+Pedido do operador (2026-11-16): na COMC a melhor chance de ganho é achar carta solta
+em bom estado e mandar graduar — teto de US$100 por carta, sem piso de preço, e o preço
+não é o único filtro (Pokémon desejado, pouca oferta, muita procura).
+
+- **`scan --grading`** (+ `--grader PSA|CGC`, `--grading-cost`): só a passada de cartas
+  soltas NM; o crivo de desconto sai e entra a conta da graduação
+  (`comc_scanner/grading_mode.py`): custo total = COMC + graduar; `Empate%` = chance
+  mínima de nota máxima para a conta fechar; valor esperado = taxa10 × nota máxima +
+  taxa9 × 2ª nota + resto × valor cru − custo. Pontos 0–100 (Pokémon, escassez, procura,
+  economia; escassez/procura com as faixas do `pokemon-longterm-outlook`) ordenam a
+  tabela. Piso US$0 e teto US$100 por padrão neste modo (`--min-price`/`--max-price`
+  explícitos vencem). Resultado em arquivo próprio:
+  `results/comc_deals_grading_<escopo>_latest.json`.
+- **Censo e volume do PriceCharting** (`parse_pop_report`,
+  `parse_psa10_sales_per_month`, portados do outlook) e **página da variante exata**
+  (`choose_variant_path`, `grading_snapshot`): reverse, 1st edition e shadowless têm
+  página, censo e vendas próprios; a carta comum nunca empresta censo a uma reverse.
+- **Entrega**: `comc_summary.py` reconhece o JSON do modo (`mode: "grading"`) e gera a
+  tabela própria (`reporter.render_grading_table`), dois baldes (OK / MATCH_REVIEW) e o
+  rodapé com as hipóteses. Motivos de revisão novos: `cru:mid|low`, `censo: …`,
+  `censo-CGC-aproximado`, `VE<0`, `retorno-extremo(≥300%)`.
+- **Correção que também muda o scan de arbitragem**: `clean_set_name` passa a tirar o
+  marcador de era com hífen (`XY - Evolutions` → `Evolutions`, `SM - Team Up` →
+  `Team Up`). Antes, nenhuma carta dos sets `XY - …`/`SM - …` casava página no
+  PriceCharting: slabs desses sets saíam sempre "sem referência", LP sem referência e o
+  link `[referência]` caía no TCGplayer. Agora eles ganham referência — a guarda de set
+  continua bidirecional (console == set, nada de tiragem japonesa).
+- **Prova (2026-11-16, referências ao vivo)**: 13 anúncios NM de Evolutions reverse
+  (preços lidos na COMC no dia) → 11 OK, 1 revisão, 1 acima do teto; página salva de
+  Evolving Skies (96 anúncios, captura de 2026-09-02) → 30 candidatas, 17 "nota máxima
+  não paga o custo", 23 sem venda comparável, ~4 min.
+- **Pendências conhecidas**: censo diário via GemRate (hoje só no outlook; a fonte
+  devolve 403 fora do PC do operador); `XY Base Set`, `SM Base Set`, `Pokemon GO` e
+  subsets ainda sem página por nome; vendas da própria COMC ("4 year sales") não
+  entram na procura; rota CGC sempre em revisão (censo sem 9.5/Pristine).
+- **Validação**: 366 testes offline (59 novos em `tests/test_grading_mode.py`, com
+  duas páginas reais do PriceCharting de 2026-11-16).
+
+## 0.4.4 — 2026-09-11 — filtros personalizados + guardas de plausibilidade
+
+Parecer do operador (2026-09-06) sobre o PR #25 (fechado como obsoleto): sinalizar, nunca
+substituir o preço.
+- **Filtros personalizados**: seleção exata por set, idioma, condição e par
+  certificadora+nota (`--sets`, `--languages`, `--conditions`, `--grades`). Idiomas
+  não ingleses são preservados como descoberta sem preço até existir referência de
+  vendas do mesmo idioma; nunca usam TCGplayer inglês. CGC Gem/Pristine e BGS
+  comum/Black Label permanecem subcategorias distintas.
+- **Plausibilidade raw NM**: `pricecharting_client.ungraded_sales` + `raw_plausibility`
+  (mediana de ≥3 vendas de carta SOLTA, qualquer condição, sem nota, mesma variante, ≤365 d).
+  NÃO é referência financeira (mistura NM/LP/MP). O pipeline a guarda em `raw_sales_*`
+  (JSON) para cartas soltas aprovadas cujo link já resolveu a página do PC (+1 request
+  cacheado); `classify_row` marca `TCG÷vendas-raw(m)` quando o TCGplayer market diverge
+  >40% (`RAW_SALES_DEVIATION_MAX`). Funil: `raw_plausibility_ok|missing|error`.
+  `RAW_PLAUSIBILITY=0` desliga. Motivação: Charizard 4/102 market US$868 vs vendas US$329.
+- **Desconto extremo**: `EXTREME_DISCOUNT_PERCENT` (default 60; 0 desliga) → motivo
+  `desconto-extremo(≥N%)` em `classify_row` — a linha vai para MATCH_REVIEW, nunca é
+  descartada. O valor do run é gravado no JSON e reusado pela entrega.
+- Docs: README (12 grupos, não 4), CLAUDE.md/skill/reporter/pipeline sem menções a EX-NM
+  precificada (política 2026-09-06), contagem de testes.
+- **Validação**: 307 testes offline; títulos de vendas raw em todos os idiomas
+  estrangeiros suportados e slabs apenas identificados pela certificadora são excluídos
+  da plausibilidade inglesa.
 
 ## 0.4.3 — 2026-09-02 — link [referência] das cartas soltas = página do PriceCharting
 

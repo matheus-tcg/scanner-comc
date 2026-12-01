@@ -175,9 +175,9 @@ def test_columns_and_ranking_order():
     out = render_markdown([_deal(name="A", margin=0.30), _deal(name="B", margin=0.30)],
                           label="g", top_n=50)
     header = _header(out)
-    assert header.count("|") == 15  # 14 colunas
+    assert header.count("|") == 18  # 17 colunas
     expected = ["#", "Desconto%", "ROI bruto%", "COMC$", "Ref$", "Spread$", "Pokémon", "Carta",
-                "Set", "Tipo", "Ref", "Conf", "Status", "Links"]
+                "Set", "Idioma", "Tipo", "Ref", "Conf", "Status", "Vendedor", "Revisão aquisição", "Links"]
     assert [c.strip() for c in header.strip().strip("|").split("|")] == expected
     assert "lucro" not in out.lower()
 
@@ -198,7 +198,7 @@ def test_legacy_row_with_profit_abs_only_renders_spread_column():
            "ref_source": "pricecharting", "confidence": 0.95, "ref_n_sales": 0,
            "comc_url": "https://www.comc.com/x", "ref_url": "https://www.pricecharting.com/y"}
     line = render_rows_table([row]).splitlines()[2]
-    assert line.startswith("| 1 | 30.74 | 44.39 | 69.25 | 99.99 | 30.74 | Luxray |")
+    assert line.startswith("| 1 | 30.74 | 44.39 | 69.25 | [99.99](https://www.pricecharting.com/y) | 30.74 | Luxray |")
     assert "MATCH_REVIEW · ref=coluna(antigo)" in line
 
 
@@ -238,8 +238,8 @@ def test_funnel_labels_new_keys_order_and_wording():
             < keys.index("below_discount"))
     assert labels["slab_no_reference"] == ("Slabs sem vendas comparáveis (mesma certificadora"
                                            "+nota+variante) — sem referência")
-    assert labels["skip_condition"] == ("Ignoradas: condição fora do permitido (WotC ≤2003 "
-                                        "NM/EX-NM; 2004+ NM; LP só com referência LP)")
+    assert labels["skip_condition"] == ("Ignoradas: condição fora do permitido (NM em todas as "
+                                        "eras; EX-NM vai para revisão sem preço; LP só com referência LP)")
     assert labels["lp_prefilter"] == ("Raw LP acima do pré-filtro (COMC > ref NM × "
                                       "(1 − desconto mín.))")
     assert labels["lp_no_reference"] == "Raw LP sem ≥3 vendas LP comparáveis — sem referência"

@@ -76,6 +76,7 @@ class ComcListing:
     image_url: str | None = None
     item_id: str | None = None
     description: str = ""  # full COMC description line (set + printing/edition signal)
+    language: str = ""     # en/ja/ko/zh/...; inferred when absent in source markup
 
 
 @dataclass(slots=True)
@@ -92,7 +93,7 @@ class Deal:
     era: str = ""
     pokemon: str = ""             # Pokémon icônico casado (lista do operador)
     pokemon_rank: int = UNRANKED
-    # "tcgplayer" (raw NM/EX-NM) | "pricecharting-sales" (slab: mediana de vendas da
+    # "tcgplayer" (raw NM) | "pricecharting-sales" (slab: mediana de vendas da
     # mesma certificadora+nota+variante) | "pricecharting-sales-lp" (raw LP: mediana de
     # vendas LP). Valores antigos ("pricecharting" = coluna, "pricecharting-proxy") só
     # aparecem em JSON gravado antes da PR A — a entrega os lê e marca como antigos.
@@ -103,8 +104,17 @@ class Deal:
     ref_liquidity: str = ""       # "ok" (≥3 em 180d) | "low" (≥3 só em 365d) | "thin" (1–2)
     ref_window_days: int = 0      # janela da referência: 180 | 365 (0 = não se aplica)
     ref_column_price: float | None = None  # coluna exata do PC (só informativa/sanidade)
+    # Plausibilidade da referência raw NM (2026-09-06): mediana de vendas de carta solta
+    # no PriceCharting — SÓ sinal (divergência > RAW_SALES_DEVIATION_MAX → MATCH_REVIEW);
+    # nunca substitui o TCGplayer market. None = sem amostra/desligado.
+    raw_sales_median: float | None = None
+    raw_sales_n: int = 0
+    raw_sales_label: str = ""
     status: str = STATUS_OK       # OK | MATCH_REVIEW (match/preço não confiável o bastante)
     review_reasons: tuple[str, ...] = ()
+    # Modo grading (2026-11-16): a conta de graduar esta listagem
+    # (``grading_mode.GradingCase``). None = scan de arbitragem normal.
+    grading: object | None = None
 
     @property
     def listing_type(self) -> str:
@@ -117,7 +127,7 @@ class Deal:
     def as_row(self) -> dict[str, object]:
         """Flat dict for CSV/JSON/markdown output."""
         m = compute_metrics(self.tcg_reference, self.listing.price)
-        return {
+        row = {
             "margin_pct": m.discount_pct,
             "roi_pct": m.roi_pct,
             "comc_price": round(self.listing.price, 2),
@@ -137,6 +147,7 @@ class Deal:
             "rarity": self.product.rarity or "",
             "listing_type": self.listing_type,
             "condition": self.listing.condition,
+            "language": self.listing.language or "en",
             "sub_type": self.sub_type_used,
             "price_field": self.price_field_used,
             "ref_source": self.ref_source,
@@ -145,13 +156,22 @@ class Deal:
             "ref_liquidity": self.ref_liquidity,
             "ref_window_days": self.ref_window_days,
             "ref_column_price": self.ref_column_price,
+            "raw_sales_median": self.raw_sales_median,
+            "raw_sales_n": self.raw_sales_n,
+            "raw_sales_label": self.raw_sales_label,
             "era": self.era,
             "confidence": round(self.match_confidence, 2),
             "match_reason": self.match_reason,
             "status": self.status,
             "review_reasons": " · ".join(self.review_reasons),
             "quantity": self.listing.quantity,
+            "seller": self.listing.seller,
+            "image_url": self.listing.image_url,
+            "acquisition_review": "fotos/condição, vendedor e custos pendentes" + ("; população não verificada" if self.listing.graded else ""),
             "comc_url": self.listing.url,
             "tcg_url": self.product.url,
             "ref_url": self.ref_url or self.product.url,
         }
+        if self.grading is not None:
+            row.update(self.grading.as_row())
+        return row

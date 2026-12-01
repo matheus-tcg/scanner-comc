@@ -44,7 +44,7 @@ def test_scope_flags():
     assert s.scan_raw and not s.scan_slabs and not s.iconic_only
     s = _settings()
     _apply_overrides(s, build_parser().parse_args(["scan", "--slabs-only"]))
-    assert s.scan_slabs and not s.scan_raw and s.iconic_only
+    assert s.scan_slabs and not s.scan_raw and not s.iconic_only
     with pytest.raises(SystemExit):
         build_parser().parse_args(["scan", "--raw-only", "--slabs-only"])
 
@@ -69,3 +69,6 @@ def test_budget_and_english_cap_flags():
     _apply_overrides(s, build_parser().parse_args(["scan", "--max-price", "250", "--max-english", "300"]))
     assert s.max_comc_price == 250.0 and s.max_english_per_set == 300
     assert _settings().max_comc_price == 0.0 and _settings().max_english_per_set == 0
+    s2 = _settings()
+    _apply_overrides(s2, build_parser().parse_args(["scan", "--max-selected", "25"]))
+    assert s2.max_english_per_set == 25
